@@ -265,3 +265,82 @@ func TestPlanPickDoesNotSubstituteExplicitQuality(t *testing.T) {
 		}
 	}
 }
+
+// Другий хост релізу має 1080p, перший — лише 720p: план із другого.
+func TestBuildBestPlanPrefersHigherHost(t *testing.T) {
+	low := downloadtest.NewHLS(t, downloadtest.HLSOptions{Host: "low.test", Heights: []int{720, 480}})
+	high := downloadtest.NewHLS(t, downloadtest.HLSOptions{Host: "high.test", Heights: []int{1080, 720}})
+	rw := low.Rewrites()
+	for k, v := range high.Rewrites() {
+		rw[k] = v
+	}
+	f := NewFetcher(downloadtest.Transport(rw))
+	groups := [][]extractor.Stream{{hlsStream(low.URL())}, {hlsStream(high.URL())}}
+
+	p, err := BuildBestPlan(t.Context(), f, groups, 0)
+	if err != nil {
+		t.Fatalf("BuildBestPlan: %v", err)
+	}
+	if got := p.Heights(); len(got) != 2 || got[0] != 1080 {
+		t.Fatalf("Heights = %v, want [1080 720]", got)
+	}
+	if !strings.Contains(p.Qualities[0].URL, "high.test") {
+		t.Fatalf("URL = %s, want high.test", p.Qualities[0].URL)
+	}
+
+	// Явна якість, яку має лише перший хост, береться з першого.
+	p, err = BuildBestPlan(t.Context(), f, groups, 480)
+	if err != nil {
+		t.Fatalf("BuildBestPlan(480): %v", err)
+	}
+	if q, ok := p.Pick(480); !ok || !strings.Contains(q.URL, "low.test") {
+		t.Fatalf("Pick(480) = %+v %v, want low.test", q, ok)
+	}
+
+	// Якості немає ні в кого — план із найвищою, щоб Pick назвав, що є.
+	p, err = BuildBestPlan(t.Context(), f, groups, 4320)
+	if err != nil {
+		t.Fatalf("BuildBestPlan(4320): %v", err)
+	}
+	if p.Heights()[0] != 1080 {
+		t.Fatalf("Heights = %v, want 1080 first", p.Heights())
+	}
+}
+
+// Рівні верхні якості — лишається хост, якого обрав рушій (перший).
+func TestBuildBestPlanTieKeepsFirstHost(t *testing.T) {
+	a := downloadtest.NewHLS(t, downloadtest.HLSOptions{Host: "a.test", Heights: []int{720}})
+	b := downloadtest.NewHLS(t, downloadtest.HLSOptions{Host: "b.test", Heights: []int{720, 480}})
+	rw := a.Rewrites()
+	for k, v := range b.Rewrites() {
+		rw[k] = v
+	}
+	f := NewFetcher(downloadtest.Transport(rw))
+
+	p, err := BuildBestPlan(t.Context(), f, [][]extractor.Stream{{hlsStream(a.URL())}, {hlsStream(b.URL())}}, 0)
+	if err != nil {
+		t.Fatalf("BuildBestPlan: %v", err)
+	}
+	if !strings.Contains(p.Qualities[0].URL, "a.test") {
+		t.Fatalf("URL = %s, want a.test", p.Qualities[0].URL)
+	}
+}
+
+// Перший хост не дав плану — план із другого; ніхто не дав — помилка першого.
+func TestBuildBestPlanSkipsBrokenHost(t *testing.T) {
+	good := downloadtest.NewHLS(t, downloadtest.HLSOptions{Host: "good.test", Heights: []int{720}})
+	f := NewFetcher(downloadtest.Transport(good.Rewrites()))
+	broken := []extractor.Stream{{URL: "http://insecure.test/master.m3u8"}}
+
+	p, err := BuildBestPlan(t.Context(), f, [][]extractor.Stream{broken, {hlsStream(good.URL())}}, 0)
+	if err != nil {
+		t.Fatalf("BuildBestPlan: %v", err)
+	}
+	if p.Heights()[0] != 720 {
+		t.Fatalf("Heights = %v, want [720]", p.Heights())
+	}
+
+	if _, err := BuildBestPlan(t.Context(), f, [][]extractor.Stream{broken, nil}, 0); !errors.Is(err, errs.ErrNoStream) {
+		t.Fatalf("err = %v, want ErrNoStream", err)
+	}
+}

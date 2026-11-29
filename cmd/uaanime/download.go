@@ -15,6 +15,7 @@ import (
 	"github.com/basmanjacks/uaanime/internal/download"
 	"github.com/basmanjacks/uaanime/internal/httpx"
 	"github.com/basmanjacks/uaanime/internal/i18n"
+	"github.com/basmanjacks/uaanime/internal/playback"
 	"github.com/basmanjacks/uaanime/internal/provider"
 	"github.com/basmanjacks/uaanime/internal/store"
 )
@@ -52,9 +53,12 @@ func (a *app) cmdDownload(id string, ep int, opt options) int {
 	if !ok {
 		return 2
 	}
-	dir, ok := downloadTargetDir(opt.dir, a.cfg.DownloadDir)
-	if !ok {
-		return usageError(a.json)
+	// --dry-run нічого не пише, тож папка йому не потрібна й не перевіряється.
+	dir := ""
+	if !opt.dryRun {
+		if dir, ok = downloadTargetDir(opt.dir, a.cfg.DownloadDir); !ok {
+			return usageError(a.json)
+		}
 	}
 	// Назва тайтлу здобувається ДО підказок: з неї завантажувач збирає ім'я
 	// папки, ім'я файла, sidecar і marker. Окремий короткий тайм-аут — качати
@@ -87,14 +91,18 @@ func (a *app) cmdDownload(id string, ep int, opt options) int {
 			return download.Target{}, err
 		}
 		return download.Target{
-			Streams: res.Streams,
-			Studio:  res.Source.Studio,
-			Kind:    res.Source.Kind,
-			Name:    res.Name,
+			Streams:    res.Streams,
+			Alternates: eng.AlternateStreams(ctx, ref, ep, res),
+			Studio:     res.Source.Studio,
+			Kind:       res.Source.Kind,
+			Name:       res.Name,
 		}, nil
 	}
 
 	f := download.NewFetcher(a.rt)
+	if opt.dryRun {
+		return a.downloadDryRun(sigCtx, f, eng, ref, ep, selected)
+	}
 	if opt.quality > 0 {
 		if code, ok := a.checkQuality(sigCtx, f, resolve, opt.quality); !ok {
 			return code
@@ -119,6 +127,57 @@ func (a *app) cmdDownload(id string, ep int, opt options) int {
 	return a.watchDownload(sigCtx, mgr, jobID, opt.json)
 }
 
+// dryRunQuality — один рядок відповіді `download --dry-run`.
+type dryRunQuality struct {
+	Height int   `json:"height"`
+	Bytes  int64 `json:"bytes"`
+	Exact  bool  `json:"exact"`
+}
+
+// dryRunResult — що взяло б завантаження цієї серії: реліз і якості плану за
+// спаданням; перша — та, яку бере `download` без --quality.
+type dryRunResult struct {
+	ID        string          `json:"id"`
+	Episode   int             `json:"episode"`
+	Studio    string          `json:"studio"`
+	Kind      provider.Kind   `json:"kind"`
+	Qualities []dryRunQuality `json:"qualities"`
+}
+
+// downloadDryRun будує той самий план, що й справжнє завантаження (той самий
+// вибраний реліз, усі його хости), і друкує якості. Нічого не пише й не
+// ставить у чергу; потоки — з уже зробленого вибору, без другої резолюції.
+func (a *app) downloadDryRun(ctx context.Context, f *httpx.Fetcher, eng *playback.Engine, ref provider.TitleRef, ep int, selected *playback.Resolved) int {
+	planCtx, cancel := context.WithTimeout(ctx, planTimeout)
+	defer cancel()
+	target := download.Target{
+		Streams:    selected.Streams,
+		Alternates: eng.AlternateStreams(planCtx, ref, ep, selected),
+	}
+	plan, err := download.BuildBestPlan(planCtx, f, target.Groups(), 0)
+	if err != nil {
+		a.printCommandError(err)
+		return 1
+	}
+	out := dryRunResult{
+		ID:        titleID(ref),
+		Episode:   ep,
+		Studio:    selected.Source.Studio,
+		Kind:      selected.Source.Kind,
+		Qualities: make([]dryRunQuality, 0, len(plan.Qualities)),
+	}
+	for _, q := range plan.Qualities {
+		out.Qualities = append(out.Qualities, dryRunQuality{Height: q.Height, Bytes: q.Bytes, Exact: q.Exact})
+	}
+	if a.json {
+		return printJSON(out)
+	}
+	for _, q := range out.Qualities {
+		outf(i18n.MsgDownloadDryRunLine+"\n", i18n.QualityLabel(q.Height), i18n.QualitySize(q.Bytes, q.Exact))
+	}
+	return 0
+}
+
 // checkQuality відмовляє ще до черги, якщо просять якість, якої в релізі
 // немає: інакше Plan.Pick мовчки віддав би найближчу, і людина отримала б
 // 1080p замість проханих 4320p, навіть не дізнавшись про підміну.
@@ -131,7 +190,7 @@ func (a *app) checkQuality(ctx context.Context, f *httpx.Fetcher, resolve downlo
 		a.printCommandError(err)
 		return 1, false
 	}
-	plan, err := download.BuildPlan(planCtx, f, target.Streams)
+	plan, err := download.BuildBestPlan(planCtx, f, target.Groups(), height)
 	if err != nil {
 		a.printCommandError(err)
 		return 1, false

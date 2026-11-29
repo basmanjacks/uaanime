@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/basmanjacks/uaanime/internal/download"
+	"github.com/basmanjacks/uaanime/internal/extractor"
 	"github.com/basmanjacks/uaanime/internal/playback"
 	"github.com/basmanjacks/uaanime/internal/provider"
 )
@@ -402,7 +403,8 @@ func (m *Model) downloadPlanCmd(ref provider.TitleRef, ep, req int, h playback.H
 		if err != nil {
 			return downloadPlanMsg{req: req, err: err}
 		}
-		plan, err := download.BuildPlan(ctx, f, res.Streams)
+		groups := append([][]extractor.Stream{res.Streams}, eng.AlternateStreams(ctx, ref, ep, res)...)
+		plan, err := download.BuildBestPlan(ctx, f, groups, 0)
 		return downloadPlanMsg{req: req, res: res, plan: plan, err: err}
 	})
 }

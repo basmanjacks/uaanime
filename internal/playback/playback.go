@@ -511,6 +511,40 @@ func (e *Engine) ResolveAllFiltered(ctx context.Context, ref provider.TitleRef, 
 	return out, nil
 }
 
+// AlternateStreams — потоки релізу res з УСІХ інших хостів, у порядку джерел
+// провайдера. Потрібні лише завантажувачу: ResolveWith зупиняється на першому
+// робочому хості, а вищу якість інколи має другий плеєр того самого релізу.
+// Реліз не змінюється — лише хост, тож правило 4 тут не зачеплене. Хост, що
+// впав, мовчки пропускається: основні потоки в res уже є. Локальний файл
+// альтернатив не має. async-safe: Lib не читає.
+func (e *Engine) AlternateStreams(ctx context.Context, ref provider.TitleRef, ep int, res *Resolved) [][]extractor.Stream {
+	if res == nil || res.Local {
+		return nil
+	}
+	sources, err := e.sources(ctx, ref, ep)
+	if err != nil {
+		return nil
+	}
+	var out [][]extractor.Stream
+	for _, src := range matchingRelease(sources, releaseOf(res.Source)) {
+		if src.Embed == res.Source.Embed {
+			continue
+		}
+		ex, ok := extractor.Find(e.Extractors, src.Embed)
+		if !ok {
+			continue
+		}
+		streams, err := ex.Extract(ctx, src.Embed, src.Referer)
+		if err != nil {
+			continue
+		}
+		if streams = byQuality(validStreams(streams)); len(streams) > 0 {
+			out = append(out, streams)
+		}
+	}
+	return out
+}
+
 func aggregateFailures(ep int, failures []error) error {
 	offline, noStream, unsupported := 0, 0, 0
 	for _, err := range failures {

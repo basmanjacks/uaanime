@@ -20,6 +20,8 @@ const (
 	MsgDownloadDirNoWrite     = "завантаження: %s (немає доступу на запис)"
 	MsgDownloadQualityMissing = "якості %dp немає; є: %s"
 	MsgDownloadQualityAuto    = "авто"
+	// MsgDownloadDryRunLine — рядок `download --dry-run`: якість і розмір.
+	MsgDownloadDryRunLine = "%s\t%s"
 	// MsgDownloadsEmpty — `downloads` без жодного збереженого файла.
 	MsgDownloadsEmpty = "збережених серій немає"
 	// MsgDownloadsUnknownRelease — файл без службового файла: студія й тип
@@ -81,6 +83,18 @@ func ActiveDownloads(n int) string {
 // QueuedDownloads — «2 у черзі».
 func QueuedDownloads(n int) string {
 	return fmt.Sprintf("%d у черзі", n)
+}
+
+// QualitySize — розмір варіанта якості: точний, «~оцінка» або «розмір невідомий».
+func QualitySize(bytes int64, exact bool) string {
+	switch {
+	case bytes <= 0:
+		return TuiDlSizeUnknown
+	case exact:
+		return Bytes(bytes)
+	default:
+		return fmt.Sprintf(TuiDlSizeApprox, Bytes(bytes))
+	}
 }
 
 // QualityLabel — «1080p» або «авто» для невідомої якості.

@@ -261,14 +261,7 @@ func (m *Model) downloadFolderHint(name string) string {
 }
 
 func qualitySize(bytes int64, exact bool) string {
-	switch {
-	case bytes <= 0:
-		return i18n.TuiDlSizeUnknown
-	case exact:
-		return i18n.Bytes(bytes)
-	default:
-		return fmt.Sprintf(i18n.TuiDlSizeApprox, i18n.Bytes(bytes))
-	}
+	return i18n.QualitySize(bytes, exact)
 }
 
 // enqueueQuality — Enter на рядку якості. Кадр екрана якості знімається зі
@@ -317,10 +310,11 @@ func (m *Model) downloadJob(ref provider.TitleRef, ep int, release provider.Rele
 				return download.Target{}, err
 			}
 			return download.Target{
-				Streams: res.Streams,
-				Studio:  res.Source.Studio,
-				Kind:    res.Source.Kind,
-				Name:    res.Name,
+				Streams:    res.Streams,
+				Alternates: eng.AlternateStreams(ctx, ref, ep, res),
+				Studio:     res.Source.Studio,
+				Kind:       res.Source.Kind,
+				Name:       res.Name,
 			}, nil
 		},
 	}

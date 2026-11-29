@@ -139,7 +139,7 @@ uaanime search "фрірен" --json
 uaanime episodes <title-id> [--fresh] --json
 uaanime resolve <title-id> <серія> [--studio назва] [--kind тип] --json
 uaanime play <title-id> <серія> [--dry-run]
-uaanime download <title-id> <серія> [--studio назва] [--kind тип] [--quality 1080] [--dir шлях] [--layout plex] [--json]
+uaanime download <title-id> <серія> [--studio назва] [--kind тип] [--quality 1080] [--dir шлях] [--layout plex] [--dry-run] [--json]
 uaanime downloads [--dir шлях] [--json]
 uaanime doctor
 uaanime export > backup.json
@@ -175,6 +175,16 @@ uaanime version [--json]     # або uaanime --version
 Числова `--quality` означає точну якість: якщо вона недоступна, інша не підставляється.
 Під `--json` команда друкує один об'єкт: `path`, `bytes`, `height`, `seconds` і що саме
 збережено — `id`, `episode`, `studio`, `kind` (ті самі значення, що в службовому файлі серії).
+
+Якщо реліз лежить на кількох відеохостах (плеєрах), `download` порівнює їх і бере хост
+із найвищою якістю; за рівної — той, що обрано для перегляду. Реліз (студія й тип) при
+цьому не змінюється. З числовою `--quality` береться перший хост, у якого вона є.
+
+`download … --dry-run` показує, що взяло б завантаження, нічого не записуючи і не
+качаючи (`--dir`, `--quality`, `--layout` ігноруються): по рядку на якість із розміром
+(«~» — оцінка за бітрейтом). Під `--json` — один об'єкт `id`, `episode`, `studio`, `kind`,
+`qualities` (`height`, `bytes`, `exact`) за спаданням якості; перша — та, яку бере
+`download` без `--quality`. Можна запускати паралельно й поруч із TUI.
 
 Без прапорців реліз обирається так само, як для перегляду (пін тайтлу, улюблена студія,
 бажаний тип). `--studio` і `--kind` задають його явно — і для `download`, і для `resolve`

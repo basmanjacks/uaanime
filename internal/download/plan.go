@@ -114,6 +114,46 @@ func BuildPlan(ctx context.Context, f *httpx.Fetcher, streams []extractor.Stream
 	return filePlan(valid, probed, probeErr)
 }
 
+// BuildBestPlan — план із найкращого хоста релізу. groups — потоки того самого
+// релізу (студія + тип) з різних хостів, перша група — хост, якого обрав рушій.
+// Плани хостів не зливаються: Kind і Ext — властивості всього плану, а сегменти
+// одного майстра з іншим не змішати. Тому обирається один хост:
+//   - height == 0 — хост із найвищою верхньою якістю; рівні — раніший у groups;
+//   - height > 0 — перший хост, у якого ця якість є; якщо ні в кого —
+//     план за правилом height == 0, щоб Pick назвав, що є.
+//
+// Хост, що не дав плану, відкидається мовчки, поки план дав хоч один; інакше —
+// помилка першої групи, як і раніше з BuildPlan.
+func BuildBestPlan(ctx context.Context, f *httpx.Fetcher, groups [][]extractor.Stream, height int) (*Plan, error) {
+	plans := make([]*Plan, len(groups))
+	planErrs := make([]error, len(groups))
+	forEach(len(groups), planWorkers, func(i int) {
+		if len(groups[i]) == 0 {
+			planErrs[i] = fmt.Errorf("хост без потоків: %w", errs.ErrNoStream)
+			return
+		}
+		plans[i], planErrs[i] = BuildPlan(ctx, f, groups[i])
+	})
+	var best *Plan
+	for i, p := range plans {
+		if planErrs[i] != nil || p == nil || len(p.Qualities) == 0 {
+			continue
+		}
+		if height > 0 {
+			if _, ok := p.Pick(height); ok {
+				return p, nil
+			}
+		}
+		if best == nil || p.Qualities[0].Height > best.Qualities[0].Height {
+			best = p
+		}
+	}
+	if best == nil {
+		return nil, firstErr(planErrs)
+	}
+	return best, nil
+}
+
 // Pick обирає точну якість. height == 0 означає «найвища доступна».
 // Явне прохання не підміняється, якщо якість зникла до старту завдання.
 func (p *Plan) Pick(height int) (Quality, bool) {

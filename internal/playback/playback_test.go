@@ -1292,3 +1292,40 @@ func TestCatalogFreshBypassesCacheAndSavesResult(t *testing.T) {
 		t.Fatalf("кеш після CatalogFresh = (fresh=%v, found=%v, %#v), want свіжий %#v", fresh, found, cached, want)
 	}
 }
+
+// AlternateStreams — лише інші хости ТОГО САМОГО релізу; мертвий хост і чужий
+// реліз не потрапляють, обраний хост не дублюється.
+func TestAlternateStreamsSameReleaseOtherHosts(t *testing.T) {
+	first, second, dead, other := "https://first.invalid/embed", "https://second.invalid/embed",
+		"https://dead.invalid/embed", "https://other.invalid/embed"
+	sources := []provider.Source{
+		{Studio: "A", Kind: provider.KindDub, Embed: first},
+		{Studio: "A", Kind: provider.KindDub, Embed: dead},
+		{Studio: "A", Kind: provider.KindDub, Embed: second},
+		{Studio: "B", Kind: provider.KindDub, Embed: other},
+	}
+	engine := testEngine(sources, []extractor.Extractor{
+		stubExtractor{handle: first, streams: []extractor.Stream{{URL: "https://video.invalid/first.m3u8"}}},
+		stubExtractor{handle: dead, err: errors.New("host down")},
+		stubExtractor{handle: second, streams: []extractor.Stream{
+			{URL: "https://video.invalid/second-720.mp4", Quality: 720},
+			{URL: "https://video.invalid/second-1080.mp4", Quality: 1080},
+		}},
+		stubExtractor{handle: other, streams: []extractor.Stream{{URL: "https://video.invalid/other.m3u8"}}},
+	})
+	ref := provider.TitleRef{Provider: "stub", Slug: "1-title"}
+	res, err := engine.ResolveWith(t.Context(), ref, 1, Hints{Release: provider.Release{Studio: "A", Kind: provider.KindDub}, NoLocal: true}, nil)
+	if err != nil {
+		t.Fatalf("ResolveWith: %v", err)
+	}
+	if res.Source.Embed != first {
+		t.Fatalf("Source = %+v, want first host", res.Source)
+	}
+	alts := engine.AlternateStreams(t.Context(), ref, 1, res)
+	if len(alts) != 1 || len(alts[0]) != 2 || alts[0][0].Quality != 1080 {
+		t.Fatalf("alternates = %+v, want only second host, 1080 first", alts)
+	}
+	if got := engine.AlternateStreams(t.Context(), ref, 1, &Resolved{Local: true}); got != nil {
+		t.Fatalf("local alternates = %+v, want nil", got)
+	}
+}

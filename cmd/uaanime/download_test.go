@@ -394,3 +394,46 @@ func TestDownloadNamesTitleFromProvider(t *testing.T) {
 		}
 	}
 }
+
+// --dry-run: той самий план, що в download, але нічого не пишеться й не
+// качається; --dir ігнорується навіть невалідний.
+func TestDownloadDryRun(t *testing.T) {
+	_, dlDir, _ := downloadEnv(t, downloadtest.HLSOptions{})
+
+	code, out, errOut := runCLI(t, "download", fixtureTitleID, "1", "--dry-run", "--json", "--dir", "relative/dir")
+	if code != 0 {
+		t.Fatalf("download --dry-run --json = %d, want 0\nstderr: %s", code, errOut)
+	}
+	dec := json.NewDecoder(strings.NewReader(out))
+	var got dryRunResult
+	if err := dec.Decode(&got); err != nil {
+		t.Fatalf("розбір %q: %v", out, err)
+	}
+	if dec.More() {
+		t.Fatalf("на stdout більше одного об'єкта: %q", out)
+	}
+	if got.ID != fixtureTitleID || got.Episode != 1 || got.Studio == "" || got.Kind == "" {
+		t.Fatalf("JSON = %+v, очікував id=%s episode=1 і реліз", got, fixtureTitleID)
+	}
+	var heights []int
+	for _, q := range got.Qualities {
+		heights = append(heights, q.Height)
+		if q.Bytes <= 0 || q.Exact {
+			t.Fatalf("якість %+v: для HLS очікував оцінку розміру", q)
+		}
+	}
+	if len(heights) != 3 || heights[0] != 1080 || heights[1] != 720 || heights[2] != 480 {
+		t.Fatalf("heights = %v, want [1080 720 480]", heights)
+	}
+
+	code, out, errOut = runCLI(t, "download", fixtureTitleID, "1", "--dry-run")
+	if code != 0 {
+		t.Fatalf("download --dry-run = %d\nstderr: %s", code, errOut)
+	}
+	for _, want := range []string{"1080p", "720p", "480p", "~"} {
+		mustContain(t, "stdout", out, want)
+	}
+	if files := walkDir(t, dlDir); len(files) != 0 {
+		t.Fatalf("dry-run щось записав: %v", files)
+	}
+}

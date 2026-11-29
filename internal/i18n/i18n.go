@@ -11,7 +11,7 @@ const (
   uaanime episodes <title-id> [--fresh] [--json]
   uaanime resolve <title-id> <серія> [--studio назва] [--kind тип] [--json]
   uaanime play <title-id> <серія> [--dry-run]
-  uaanime download <title-id> <серія> [--studio назва] [--kind тип] [--quality 1080] [--dir шлях] [--layout plex] [--json]
+  uaanime download <title-id> <серія> [--studio назва] [--kind тип] [--quality 1080] [--dir шлях] [--layout plex] [--dry-run] [--json]
   uaanime downloads [--dir шлях] [--json]  # що вже збережено на диску
   uaanime doctor [--json]
   uaanime export > backup.json

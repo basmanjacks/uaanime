@@ -388,7 +388,8 @@ func run(args []string) (code int) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	a, err := newApp(cmd.readOnly || (positional[0] == "play" && opt.dryRun))
+	// play/download --dry-run нічого не пишуть: можна поруч із TUI й паралельно.
+	a, err := newApp(cmd.readOnly || ((positional[0] == "play" || positional[0] == "download") && opt.dryRun))
 	if err != nil {
 		failErr(opt.json, opt.debug, err)
 		return 1

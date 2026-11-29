@@ -72,9 +72,18 @@ var errTooBig = errors.New("сегмент завеликий")
 // і його метадані для імені файла й sidecar.
 type Target struct {
 	Streams []extractor.Stream
-	Studio  string
-	Kind    provider.Kind
-	Name    string
+	// Alternates — потоки того самого релізу з інших хостів, у порядку
+	// переваги. План береться з хоста з найвищою якістю (BuildBestPlan):
+	// 1080p буває лише на другому плеєрі.
+	Alternates [][]extractor.Stream
+	Studio     string
+	Kind       provider.Kind
+	Name       string
+}
+
+// Groups — потоки за хостами: обраний рушієм першим, далі Alternates.
+func (t Target) Groups() [][]extractor.Stream {
+	return append([][]extractor.Stream{t.Streams}, t.Alternates...)
 }
 
 // ResolveFunc повертає потоки серії. Викликається на СТАРТІ завдання, а не
@@ -200,7 +209,7 @@ func download(ctx context.Context, f *httpx.Fetcher, j Job, p *Progress, report 
 	if j.Release != (provider.Release{}) && !provider.SameRelease(j.Release, provider.Release{Studio: tgt.Studio, Kind: tgt.Kind}) {
 		return fmt.Errorf("обраний реліз недоступний: %w", errs.ErrNoStream)
 	}
-	plan, err := BuildPlan(ctx, f, tgt.Streams)
+	plan, err := BuildBestPlan(ctx, f, tgt.Groups(), j.Height)
 	if err != nil {
 		return err
 	}
