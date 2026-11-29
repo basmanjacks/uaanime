@@ -139,7 +139,8 @@ uaanime search "фрірен" --json
 uaanime episodes <title-id> [--fresh] --json
 uaanime resolve <title-id> <серія> [--studio назва] [--kind тип] --json
 uaanime play <title-id> <серія> [--dry-run]
-uaanime download <title-id> <серія> [--studio назва] [--kind тип] [--quality 1080] [--dir шлях] [--layout plex] [--dry-run] [--json]
+uaanime download <title-id> <серія> [--studio назва] [--kind тип] [--quality 1080] [--dir шлях] [--layout plex] [--json]
+uaanime download <title-id> <серія|N-M> --dry-run [--studio назва] [--kind тип] [--json]
 uaanime downloads [--dir шлях] [--json]
 uaanime doctor
 uaanime export > backup.json
@@ -184,7 +185,13 @@ uaanime version [--json]     # або uaanime --version
 качаючи (`--dir`, `--quality`, `--layout` ігноруються): по рядку на якість із розміром
 («~» — оцінка за бітрейтом). Під `--json` — один об'єкт `id`, `episode`, `studio`, `kind`,
 `qualities` (`height`, `bytes`, `exact`) за спаданням якості; перша — та, яку бере
-`download` без `--quality`. Можна запускати паралельно й поруч із TUI.
+`download` без `--quality`. Можна запускати поруч із TUI.
+
+Замість серії можна дати діапазон `N-M` (до 200 серій): сторінка тайтлу питається один
+раз, а не на кожну серію (на паралельні запити сайт відповідає 429), серії перевіряються по
+чотири. Під `--json` — масив таких самих об'єктів; серія, яку перевірити не вдалося, має
+`error` (`code`, `message`) замість релізу і якостей, а код виходу лишається 0. Багато
+окремих запусків по одній серії натомість впираються в 429.
 
 Без прапорців реліз обирається так само, як для перегляду (пін тайтлу, улюблена студія,
 бажаний тип). `--studio` і `--kind` задають його явно — і для `download`, і для `resolve`

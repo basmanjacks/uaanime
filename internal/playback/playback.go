@@ -187,6 +187,36 @@ func (e *Engine) sources(ctx context.Context, ref provider.TitleRef, ep int) ([]
 	return sources, nil
 }
 
+// PrimeSources заповнює memo джерел усіх серій тайтлу одним запитом до
+// провайдера (provider.TitleSourcer). Для перевірки багатьох серій поспіль:
+// інакше кожна серія тягне сторінку тайтлу заново, і сайт відповідає 429.
+// Провайдер без TitleSourcer — нічого не робить (серії підуть як раніше).
+// async-safe.
+func (e *Engine) PrimeSources(ctx context.Context, ref provider.TitleRef) error {
+	ts, ok := e.Provider.(provider.TitleSourcer)
+	if !ok {
+		return nil
+	}
+	all, err := ts.TitleSources(ctx, ref)
+	if err != nil {
+		return err
+	}
+	byEpisode := make(map[int][]provider.Source)
+	for _, s := range all {
+		byEpisode[s.Episode] = append(byEpisode[s.Episode], s)
+	}
+	now := time.Now()
+	e.sourcesMu.Lock()
+	defer e.sourcesMu.Unlock()
+	if e.sourcesCache == nil {
+		e.sourcesCache = make(map[sourceKey]sourcesEntry)
+	}
+	for ep, sources := range byEpisode {
+		e.sourcesCache[sourceKey{Provider: ref.Provider, Slug: ref.Slug, Episode: ep}] = sourcesEntry{at: now, sources: sources}
+	}
+	return nil
+}
+
 func (e *Engine) cachedSources(ref provider.TitleRef, ep int) ([]provider.Source, bool) {
 	key := sourceKey{Provider: ref.Provider, Slug: ref.Slug, Episode: ep}
 	e.sourcesMu.Lock()

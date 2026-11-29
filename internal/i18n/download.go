@@ -22,6 +22,8 @@ const (
 	MsgDownloadQualityAuto    = "авто"
 	// MsgDownloadDryRunLine — рядок `download --dry-run`: якість і розмір.
 	MsgDownloadDryRunLine = "%s\t%s"
+	// MsgDownloadDryRunEpisode — заголовок серії в діапазоні `download N-M --dry-run`.
+	MsgDownloadDryRunEpisode = "Серія %d:"
 	// MsgDownloadsEmpty — `downloads` без жодного збереженого файла.
 	MsgDownloadsEmpty = "збережених серій немає"
 	// MsgDownloadsUnknownRelease — файл без службового файла: студія й тип

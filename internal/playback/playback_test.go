@@ -1329,3 +1329,48 @@ func TestAlternateStreamsSameReleaseOtherHosts(t *testing.T) {
 		t.Fatalf("local alternates = %+v, want nil", got)
 	}
 }
+
+// titleSourcerStub — провайдер з TitleSources, що рахує звернення.
+type titleSourcerStub struct {
+	providertest.Stub
+	all          []provider.Source
+	titleCalls   *int
+	episodeCalls *int
+}
+
+func (s titleSourcerStub) TitleSources(context.Context, provider.TitleRef) ([]provider.Source, error) {
+	*s.titleCalls++
+	return s.all, nil
+}
+
+// PrimeSources: один запит на весь тайтл, далі серії резолвляться без провайдера.
+func TestPrimeSourcesFillsMemoForEveryEpisode(t *testing.T) {
+	embed := "https://handled.invalid/embed"
+	all := []provider.Source{
+		{Studio: "A", Kind: provider.KindDub, Embed: embed, Episode: 1},
+		{Studio: "A", Kind: provider.KindDub, Embed: embed, Episode: 2},
+	}
+	titleCalls, episodeCalls := 0, 0
+	stub := sourcesStub(nil)
+	stub.SourcesFn = func(context.Context, provider.TitleRef, int) ([]provider.Source, error) {
+		episodeCalls++
+		return nil, errors.New("must not be called")
+	}
+	engine := &Engine{
+		Provider:   titleSourcerStub{Stub: stub, all: all, titleCalls: &titleCalls, episodeCalls: &episodeCalls},
+		Extractors: []extractor.Extractor{stubExtractor{handle: embed, streams: []extractor.Stream{{URL: "https://video.invalid/s.m3u8"}}}},
+		Lib:        &library.Library{},
+	}
+	ref := provider.TitleRef{Provider: "stub", Slug: "1-title"}
+	if err := engine.PrimeSources(t.Context(), ref); err != nil {
+		t.Fatalf("PrimeSources: %v", err)
+	}
+	for _, ep := range []int{1, 2} {
+		if _, err := engine.ResolveWith(t.Context(), ref, ep, Hints{NoLocal: true}, nil); err != nil {
+			t.Fatalf("ResolveWith(%d): %v", ep, err)
+		}
+	}
+	if titleCalls != 1 || episodeCalls != 0 {
+		t.Fatalf("calls: title %d, episode %d; want 1 and 0", titleCalls, episodeCalls)
+	}
+}

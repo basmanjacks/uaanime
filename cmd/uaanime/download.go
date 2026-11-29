@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -53,12 +54,9 @@ func (a *app) cmdDownload(id string, ep int, opt options) int {
 	if !ok {
 		return 2
 	}
-	// --dry-run нічого не пише, тож папка йому не потрібна й не перевіряється.
-	dir := ""
-	if !opt.dryRun {
-		if dir, ok = downloadTargetDir(opt.dir, a.cfg.DownloadDir); !ok {
-			return usageError(a.json)
-		}
+	dir, ok := downloadTargetDir(opt.dir, a.cfg.DownloadDir)
+	if !ok {
+		return usageError(a.json)
 	}
 	// Назва тайтлу здобувається ДО підказок: з неї завантажувач збирає ім'я
 	// папки, ім'я файла, sidecar і marker. Окремий короткий тайм-аут — качати
@@ -100,9 +98,6 @@ func (a *app) cmdDownload(id string, ep int, opt options) int {
 	}
 
 	f := download.NewFetcher(a.rt)
-	if opt.dryRun {
-		return a.downloadDryRun(sigCtx, f, eng, ref, ep, selected)
-	}
 	if opt.quality > 0 {
 		if code, ok := a.checkQuality(sigCtx, f, resolve, opt.quality); !ok {
 			return code
@@ -134,48 +129,137 @@ type dryRunQuality struct {
 	Exact  bool  `json:"exact"`
 }
 
-// dryRunResult — що взяло б завантаження цієї серії: реліз і якості плану за
-// спаданням; перша — та, яку бере `download` без --quality.
+// dryRunResult — що взяло б завантаження серії: реліз і якості плану за
+// спаданням; перша — та, яку бере `download` без --quality. У діапазоні
+// серія, що не вдалася, несе Error замість релізу і якостей.
 type dryRunResult struct {
 	ID        string          `json:"id"`
 	Episode   int             `json:"episode"`
-	Studio    string          `json:"studio"`
-	Kind      provider.Kind   `json:"kind"`
-	Qualities []dryRunQuality `json:"qualities"`
+	Studio    string          `json:"studio,omitempty"`
+	Kind      provider.Kind   `json:"kind,omitempty"`
+	Qualities []dryRunQuality `json:"qualities,omitempty"`
+	Error     *jsonErrorBody  `json:"error,omitempty"`
+
+	err error
 }
 
-// downloadDryRun будує той самий план, що й справжнє завантаження (той самий
-// вибраний реліз, усі його хости), і друкує якості. Нічого не пише й не
-// ставить у чергу; потоки — з уже зробленого вибору, без другої резолюції.
-func (a *app) downloadDryRun(ctx context.Context, f *httpx.Fetcher, eng *playback.Engine, ref provider.TitleRef, ep int, selected *playback.Resolved) int {
-	planCtx, cancel := context.WithTimeout(ctx, planTimeout)
+// dryRunWorkers — скільки серій діапазону перевіряються одночасно. Сайт
+// тайтлу питається один раз (PrimeSources); паралельно йдуть лише плеєри.
+const dryRunWorkers = 4
+
+// maxDryRunSpan — найбільший діапазон серій одного запуску.
+const maxDryRunSpan = 200
+
+// cmdDownloadDryRun — `download <id> N|N-M --dry-run`: той самий вибір релізу
+// і план (усі хости релізу), що й справжнє завантаження, але нічого не пише,
+// не створює теку й не ставить у чергу; --dir, --quality, --layout
+// ігноруються. Одна серія — один об'єкт і код 1 на помилку; діапазон — масив
+// з помилками окремих серій усередині і код 0, якщо сайт тайтлу відповів.
+func (a *app) cmdDownloadDryRun(id string, first, last int, isRange bool, opt options) int {
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ref, ok := a.refFromID(id)
+	if !ok {
+		return 2
+	}
+	n := last - first + 1
+	ctx, cancel := context.WithTimeout(sigCtx, planTimeout*time.Duration(1+(n-1)/dryRunWorkers))
 	defer cancel()
+
+	eng := a.engineWithoutPlayer()
+	if isRange {
+		// Одна сторінка тайтлу на весь діапазон: по запиту на серію сайт
+		// відповідає 429 уже на кількох паралельних.
+		if err := eng.PrimeSources(ctx, ref); err != nil {
+			a.printCommandError(err)
+			return 1
+		}
+	}
+	hints := make([]playback.Hints, n)
+	for i := range hints { // ResolveHints читає Lib — лише послідовно (правило 10)
+		h := eng.ResolveHints(ref, first+i)
+		h.NoLocal = true
+		h.Filter = opt.release
+		hints[i] = h
+	}
+	f := download.NewFetcher(a.rt)
+	results := make([]dryRunResult, n)
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < min(dryRunWorkers, n); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				results[i] = dryRunEpisode(ctx, eng, f, ref, first+i, hints[i], a.debug)
+			}
+		}()
+	}
+	for i := range n {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+
+	if !isRange {
+		r := results[0]
+		if r.err != nil {
+			a.printCommandError(r.err)
+			return 1
+		}
+		if a.json {
+			return printJSON(r)
+		}
+		printDryRunLines(r)
+		return 0
+	}
+	if a.json {
+		return printJSON(results)
+	}
+	for _, r := range results {
+		outf(i18n.MsgDownloadDryRunEpisode+"\n", r.Episode)
+		if r.err != nil {
+			outf("  %s\n", r.Error.Message)
+			continue
+		}
+		printDryRunLines(r)
+	}
+	return 0
+}
+
+func printDryRunLines(r dryRunResult) {
+	for _, q := range r.Qualities {
+		outf(i18n.MsgDownloadDryRunLine+"\n", i18n.QualityLabel(q.Height), i18n.QualitySize(q.Bytes, q.Exact))
+	}
+}
+
+// dryRunEpisode — вибір релізу й план однієї серії. async-safe: підказки
+// зняті з Lib заздалегідь.
+func dryRunEpisode(ctx context.Context, eng *playback.Engine, f *httpx.Fetcher, ref provider.TitleRef, ep int, h playback.Hints, debug bool) dryRunResult {
+	out := dryRunResult{ID: titleID(ref), Episode: ep}
+	fail := func(err error) dryRunResult {
+		out.err = err
+		out.Error = &jsonErrorBody{Code: i18n.ErrorCode(err), Message: i18n.ErrorTextWithDebug(err, debug)}
+		return out
+	}
+	selected, err := eng.ResolveWith(ctx, ref, ep, h, nil)
+	if err != nil {
+		return fail(err)
+	}
 	target := download.Target{
 		Streams:    selected.Streams,
-		Alternates: eng.AlternateStreams(planCtx, ref, ep, selected),
+		Alternates: eng.AlternateStreams(ctx, ref, ep, selected),
 	}
-	plan, err := download.BuildBestPlan(planCtx, f, target.Groups(), 0)
+	plan, err := download.BuildBestPlan(ctx, f, target.Groups(), 0)
 	if err != nil {
-		a.printCommandError(err)
-		return 1
+		return fail(err)
 	}
-	out := dryRunResult{
-		ID:        titleID(ref),
-		Episode:   ep,
-		Studio:    selected.Source.Studio,
-		Kind:      selected.Source.Kind,
-		Qualities: make([]dryRunQuality, 0, len(plan.Qualities)),
-	}
+	out.Studio, out.Kind = selected.Source.Studio, selected.Source.Kind
+	out.Qualities = make([]dryRunQuality, 0, len(plan.Qualities))
 	for _, q := range plan.Qualities {
 		out.Qualities = append(out.Qualities, dryRunQuality{Height: q.Height, Bytes: q.Bytes, Exact: q.Exact})
 	}
-	if a.json {
-		return printJSON(out)
-	}
-	for _, q := range out.Qualities {
-		outf(i18n.MsgDownloadDryRunLine+"\n", i18n.QualityLabel(q.Height), i18n.QualitySize(q.Bytes, q.Exact))
-	}
-	return 0
+	return out
 }
 
 // checkQuality відмовляє ще до черги, якщо просять якість, якої в релізі

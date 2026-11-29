@@ -437,3 +437,48 @@ func TestDownloadDryRun(t *testing.T) {
 		t.Fatalf("dry-run щось записав: %v", files)
 	}
 }
+
+// Діапазон --dry-run: масив по серії, сторінка тайтлу — один раз, серія без
+// джерел — помилка всередині масиву, а не провал усієї команди.
+func TestDownloadDryRunRange(t *testing.T) {
+	downloadEnv(t, downloadtest.HLSOptions{})
+
+	code, out, errOut := runCLI(t, "download", fixtureTitleID, "1-2", "--dry-run", "--json")
+	if code != 0 {
+		t.Fatalf("download 1-2 --dry-run = %d\nstderr: %s", code, errOut)
+	}
+	var got []dryRunResult
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("розбір %q: %v", out, err)
+	}
+	if len(got) != 2 || got[0].Episode != 1 || got[1].Episode != 2 {
+		t.Fatalf("results = %+v, want episodes 1 and 2", got)
+	}
+	for _, r := range got {
+		if r.Error != nil || len(r.Qualities) == 0 || r.Qualities[0].Height != 1080 {
+			t.Fatalf("episode %d = %+v, want 1080p first", r.Episode, r)
+		}
+	}
+
+	code, out, errOut = runCLI(t, "download", fixtureTitleID, "900-901", "--dry-run", "--json")
+	if code != 0 {
+		t.Fatalf("download 900-901 --dry-run = %d\nstderr: %s", code, errOut)
+	}
+	got = nil
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("розбір %q: %v", out, err)
+	}
+	if len(got) != 2 || got[0].Error == nil || got[0].Error.Code != "no_stream" || got[0].Qualities != nil {
+		t.Fatalf("results = %+v, want no_stream errors inside", got)
+	}
+
+	for _, bad := range []string{"2-1", "0-3", "1-500", "x-2"} {
+		if code, _, _ := runCLI(t, "download", fixtureTitleID, bad, "--dry-run"); code != 2 {
+			t.Fatalf("download %s --dry-run = %d, want 2", bad, code)
+		}
+	}
+	// Діапазон без --dry-run — помилка вжитку, як і раніше.
+	if code, _, _ := runCLI(t, "download", fixtureTitleID, "1-2"); code != 2 {
+		t.Fatalf("download 1-2 = %d, want 2", code)
+	}
+}

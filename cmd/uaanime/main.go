@@ -275,6 +275,13 @@ var commands = map[string]command{
 	// в каталог даних, тож lease письменника їй не потрібен і вона працює
 	// паралельно з відкритим TUI.
 	"download": {readOnly: true, minArgs: 3, maxArgs: 3, run: func(a *app, _ context.Context, args []string, opt options) int {
+		if opt.dryRun {
+			first, last, ok := parseEpisodeRange(args[2], opt.json)
+			if !ok {
+				return 2
+			}
+			return a.cmdDownloadDryRun(args[1], first, last, strings.Contains(args[2], "-"), opt)
+		}
 		ep, ok := parseEpisode(args[2], opt.json)
 		if !ok {
 			return 2
@@ -388,8 +395,7 @@ func run(args []string) (code int) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	// play/download --dry-run нічого не пишуть: можна поруч із TUI й паралельно.
-	a, err := newApp(cmd.readOnly || ((positional[0] == "play" || positional[0] == "download") && opt.dryRun))
+	a, err := newApp(cmd.readOnly || (positional[0] == "play" && opt.dryRun))
 	if err != nil {
 		failErr(opt.json, opt.debug, err)
 		return 1
@@ -675,6 +681,22 @@ func parseEpisode(s string, jsonOut bool) (int, bool) {
 		return 0, false
 	}
 	return ep, true
+}
+
+// parseEpisodeRange — «N» або «N-M» (лише для download --dry-run), не
+// ширше за maxDryRunSpan серій.
+func parseEpisodeRange(s string, jsonOut bool) (int, int, bool) {
+	firstText, lastText, isRange := strings.Cut(s, "-")
+	first, err := strconv.Atoi(firstText)
+	last := first
+	if err == nil && isRange {
+		last, err = strconv.Atoi(lastText)
+	}
+	if err != nil || first < 1 || last < first || last-first >= maxDryRunSpan {
+		fail(jsonOut, i18n.CodeUsage, fmt.Sprintf(i18n.MsgBadEpisode, s))
+		return 0, 0, false
+	}
+	return first, last, true
 }
 
 // title-id: "<slug>" або "anitube:<slug>". Слаг приходить з командного рядка,
