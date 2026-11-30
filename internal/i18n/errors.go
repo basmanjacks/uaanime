@@ -18,15 +18,27 @@ import (
 // перед терміналом, тому саме тут ESC-послідовність із чужої сторінки
 // перестає бути здатною перемалювати чужий екран.
 func ErrorText(err error) string {
-	_, text := classify(err)
-	return provider.CleanText(text)
+	return provider.CleanText(classify(err).text)
 }
 
 // ErrorCode — машинний код того самого класу помилки для `--json`. Коди —
 // контракт для скриптів: їх не перекладають і не перейменовують.
 func ErrorCode(err error) string {
-	code, _ := classify(err)
-	return code
+	return classify(err).code
+}
+
+// ErrorRetryable визначає, чи варто повторити операцію за класом або причиною збою.
+func ErrorRetryable(err error) bool {
+	if classify(err).retryable {
+		return true
+	}
+	reason, _ := errs.ReasonOf(err)
+	switch reason {
+	case errs.ReasonRateLimited, errs.ReasonSiteDown, errs.ReasonTimeout:
+		return true
+	default:
+		return false
+	}
 }
 
 // Коди помилок headless-команд під --json. Частина з них не має сентинела:
@@ -43,41 +55,44 @@ const (
 	CodeCancelled          = "cancelled"
 )
 
-// errorClasses — єдина впорядкована таблиця «сентинел → код → текст».
-// Порядок важливий: перший збіг перемагає, тому підкласи (ErrHostUnsupported
-// всередині ErrNoStream) стоять перед своїм загальним класом.
-var errorClasses = []struct {
-	sentinel error
-	code     string
-	text     string
-}{
-	{errs.ErrStoreBusy, "store_busy", MsgStoreBusy},
-	{errs.ErrOffline, CodeOffline, MsgOffline},
-	{errs.ErrHostUnsupported, CodeHostUnsupported, MsgNoPlayableHost},
-	{errs.ErrNoStream, CodeNoStream, MsgNoStream},
-	{errs.ErrNoPlayer, "no_player", MsgNoPlayer},
-	{errs.ErrPlayer, "player", MsgPlayerUnavailable},
-	{errs.ErrDiskFull, "disk_full", MsgDiskFull},
-	{errs.ErrNoWriteAccess, "no_write_access", MsgNoWriteAccess},
-	{errs.ErrCancelled, CodeCancelled, MsgDownloadCancelled},
-	{errs.ErrEncryptedStream, "stream_encrypted", MsgStreamEncrypted},
-	{errs.ErrUnsupportedStream, "stream_unsupported", MsgStreamUnsupported},
-	{errs.ErrStreamExpired, "stream_expired", MsgStreamExpired},
-	{errs.ErrAlreadySaved, "already_saved", MsgAlreadySaved},
-	{errs.ErrSavedFileMissing, "saved_file_missing", MsgSavedFileMissing},
-	{errs.ErrDownloadBusy, "download_busy", MsgDownloadBusy},
-	{errs.ErrReleaseUnavailable, CodeReleaseUnavailable, MsgReleaseUnavailable},
-	{errs.ErrQualityMissing, CodeQualityMissing, MsgQualityMissing},
-	{errs.ErrProvider, CodeProvider, MsgSourceUnavailable},
+type errorClass struct {
+	sentinel  error
+	code      string
+	text      string
+	retryable bool
 }
 
-func classify(err error) (code, text string) {
+// errorClasses — єдина впорядкована таблиця класів, повідомлень і можливості повтору.
+// Порядок важливий: перший збіг перемагає, тому підкласи (ErrHostUnsupported
+// всередині ErrNoStream) стоять перед своїм загальним класом.
+var errorClasses = []errorClass{
+	{errs.ErrStoreBusy, "store_busy", MsgStoreBusy, true},
+	{errs.ErrOffline, CodeOffline, MsgOffline, true},
+	{errs.ErrHostUnsupported, CodeHostUnsupported, MsgNoPlayableHost, false},
+	{errs.ErrNoStream, CodeNoStream, MsgNoStream, false},
+	{errs.ErrNoPlayer, "no_player", MsgNoPlayer, false},
+	{errs.ErrPlayer, "player", MsgPlayerUnavailable, false},
+	{errs.ErrDiskFull, "disk_full", MsgDiskFull, false},
+	{errs.ErrNoWriteAccess, "no_write_access", MsgNoWriteAccess, false},
+	{errs.ErrCancelled, CodeCancelled, MsgDownloadCancelled, false},
+	{errs.ErrEncryptedStream, "stream_encrypted", MsgStreamEncrypted, false},
+	{errs.ErrUnsupportedStream, "stream_unsupported", MsgStreamUnsupported, false},
+	{errs.ErrStreamExpired, "stream_expired", MsgStreamExpired, true},
+	{errs.ErrAlreadySaved, "already_saved", MsgAlreadySaved, false},
+	{errs.ErrSavedFileMissing, "saved_file_missing", MsgSavedFileMissing, false},
+	{errs.ErrDownloadBusy, "download_busy", MsgDownloadBusy, true},
+	{errs.ErrReleaseUnavailable, CodeReleaseUnavailable, MsgReleaseUnavailable, false},
+	{errs.ErrQualityMissing, CodeQualityMissing, MsgQualityMissing, false},
+	{errs.ErrProvider, CodeProvider, MsgSourceUnavailable, false},
+}
+
+func classify(err error) errorClass {
 	for _, c := range errorClasses {
 		if errors.Is(err, c.sentinel) {
-			return c.code, c.text
+			return c
 		}
 	}
-	return CodeInternal, MsgOperationFailed
+	return errorClass{code: CodeInternal, text: MsgOperationFailed}
 }
 
 // ErrorTextWithDebug keeps detailed causes opt-in and terminal-safe.

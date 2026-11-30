@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -225,7 +227,7 @@ func TestEpisodesOfflineOldCacheOmitsPlayable(t *testing.T) {
 
 // jsonErrorOf перевіряє форму помилки під --json: stdout порожній, на stderr
 // рівно один рядок-об'єкт {"error":{...}}.
-func jsonErrorOf(t *testing.T, out, errOut string) jsonErrorBody {
+func jsonErrorOf(t *testing.T, out, errOut string) decodedJSONError {
 	t.Helper()
 	if out != "" {
 		t.Fatalf("stdout під час помилки не порожній: %q", out)
@@ -233,16 +235,40 @@ func jsonErrorOf(t *testing.T, out, errOut string) jsonErrorBody {
 	if strings.Count(errOut, "\n") != 1 || !strings.HasSuffix(errOut, "\n") {
 		t.Fatalf("stderr має бути одним рядком: %q", errOut)
 	}
-	var e jsonError
+	var e struct {
+		Error decodedJSONError `json:"error"`
+	}
 	dec := json.NewDecoder(strings.NewReader(errOut))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&e); err != nil {
 		t.Fatalf("stderr не JSON-помилка: %v\n%s", err, errOut)
 	}
-	if e.Error.Code == "" || e.Error.Message == "" {
+	if e.Error.Code == "" || e.Error.Message == "" || e.Error.Reason == "" || e.Error.Retryable == nil {
 		t.Fatalf("порожні поля: %+v", e)
 	}
 	return e.Error
+}
+
+type decodedJSONError struct {
+	Code       string          `json:"code"`
+	Message    string          `json:"message"`
+	Reason     string          `json:"reason"`
+	Retryable  *bool           `json:"retryable"`
+	RetryAfter json.RawMessage `json:"retry_after"`
+}
+
+func mustJSONErrorDetails(t *testing.T, got decodedJSONError, reason string, retryable bool, retryAfter int) {
+	t.Helper()
+	if got.Reason != reason || got.Retryable == nil || *got.Retryable != retryable {
+		t.Fatalf("помилка %+v, очікував reason=%q, retryable=%t", got, reason, retryable)
+	}
+	wantRetryAfter := ""
+	if retryAfter > 0 {
+		wantRetryAfter = strconv.Itoa(retryAfter)
+	}
+	if string(got.RetryAfter) != wantRetryAfter {
+		t.Fatalf("retry_after = %q, очікував %q", got.RetryAfter, wantRetryAfter)
+	}
 }
 
 // Кожен код помилки під --json: той самий код виходу і той самий текст, що
@@ -277,7 +303,76 @@ func TestJSONErrorCodes(t *testing.T) {
 			if got.Message != strings.TrimSuffix(humanErr, "\n") {
 				t.Fatalf("message = %q, а без --json: %q", got.Message, humanErr)
 			}
+			if tt.code == i18n.CodeUsage {
+				mustJSONErrorDetails(t, got, "unknown", false, 0)
+			}
 		})
+	}
+}
+
+func TestJSONErrorCatalogReason(t *testing.T) {
+	tests := []struct {
+		name       string
+		fault      fault
+		code       string
+		message    string
+		reason     string
+		retryable  bool
+		retryAfter int
+	}{
+		{"429", fault{status: 429, header: http.Header{"Retry-After": {"120"}}}, i18n.CodeProvider, i18n.MsgSourceUnavailable, "rate_limited", true, 120},
+		{"503", fault{status: 503}, i18n.CodeProvider, i18n.MsgSourceUnavailable, "site_down", true, 0},
+		{"520", fault{status: 520}, i18n.CodeProvider, i18n.MsgSourceUnavailable, "site_down", true, 0},
+		{"403", fault{status: 403}, i18n.CodeProvider, i18n.MsgSourceUnavailable, "blocked", false, 0},
+		{"404", fault{status: 404}, i18n.CodeProvider, i18n.MsgSourceUnavailable, "unknown", false, 0},
+		{"timeout", fault{err: faultTimeout{}}, i18n.CodeOffline, i18n.MsgOffline, "timeout", true, 0},
+		{"offline", faultOffline, i18n.CodeOffline, i18n.MsgOffline, "unknown", true, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, ft, _ := journeyEnv(t)
+			ft.failHost("anitube.in.ua", tt.fault)
+
+			code, out, errOut := runCLI(t, "search", "фрірен", "--json")
+			mustExit(t, 1, code, out, errOut)
+			got := jsonErrorOf(t, out, errOut)
+			if got.Code != tt.code || got.Message != tt.message || strings.Contains(got.Message, "HTTP") {
+				t.Fatalf("помилка %+v, очікував code=%q, message=%q", got, tt.code, tt.message)
+			}
+			mustJSONErrorDetails(t, got, tt.reason, tt.retryable, tt.retryAfter)
+		})
+	}
+}
+
+func TestJSONErrorVideoHostReason(t *testing.T) {
+	_, ft, _ := journeyEnv(t)
+	ft.failHost("ashdi.vip", fault{status: http.StatusServiceUnavailable})
+
+	code, out, errOut := runCLI(t, "resolve", syntheticTitleID, "1", "--json")
+	mustExit(t, 1, code, out, errOut)
+	got := jsonErrorOf(t, out, errOut)
+	if got.Code != i18n.CodeProvider || got.Message != i18n.MsgSourceUnavailable {
+		t.Fatalf("помилка відеохоста: %+v", got)
+	}
+	mustJSONErrorDetails(t, got, "unknown", false, 0)
+}
+
+func TestJSONErrorDryRunRange(t *testing.T) {
+	cliEnv(t)
+	code, out, errOut := runCLI(t, "download", syntheticTitleID, "4-5", "--dry-run", "--json")
+	mustExit(t, 0, code, out, errOut)
+	var results []struct {
+		Error decodedJSONError `json:"error"`
+	}
+	mustJSON(t, out, &results)
+	if len(results) != 2 {
+		t.Fatalf("очікував дві серії, отримав %s", out)
+	}
+	for _, result := range results {
+		if got := result.Error; got.Code != i18n.CodeNoStream || got.Message != i18n.MsgNoStream {
+			t.Fatalf("помилка серії: %+v", got)
+		}
+		mustJSONErrorDetails(t, result.Error, "unknown", false, 0)
 	}
 }
 
@@ -381,11 +476,17 @@ func TestVersion(t *testing.T) {
 		code, out, errOut := runCLI(t, args...)
 		mustExit(t, 0, code, out, errOut)
 		var v struct {
-			Version string `json:"version"`
+			Version  string   `json:"version"`
+			Features []string `json:"features"`
 		}
 		mustJSON(t, out, &v)
 		if v.Version == "" || v.Version != buildVersion() {
 			t.Fatalf("%v: version = %q", args, v.Version)
+		}
+		want := []string{"dry_run_range", "error_reason", "layout_plex"}
+		slices.Sort(v.Features)
+		if !slices.Equal(v.Features, want) {
+			t.Fatalf("%v: features = %v, очікував %v", args, v.Features, want)
 		}
 	}
 	code, out, errOut := runCLI(t, "version", "extra", "--json")

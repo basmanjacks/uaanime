@@ -64,28 +64,50 @@ type jsonError struct {
 }
 
 type jsonErrorBody struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code       string `json:"code"`
+	Message    string `json:"message"`
+	Reason     string `json:"reason"`
+	Retryable  bool   `json:"retryable"`
+	RetryAfter int    `json:"retry_after,omitempty"`
 }
 
-// fail друкує помилку команди: людині — текстом, під --json — одним
-// JSON-рядком {"error":{"code":…,"message":…}} з тим самим текстом. Обидва
-// варіанти йдуть лише на stderr; код виходу вирішує викликач.
+// fail друкує помилку команди без значення error (вжиток, якість,
+// скасування): причина невідома, повтор не допоможе. failErr — те саме для
+// помилки з класом: код, текст, причина й retryable з однієї таблиці i18n.
 func fail(jsonOut bool, code, text string) {
+	writeError(jsonOut, jsonErrorBody{Code: code, Message: text, Reason: string(errs.ReasonUnknown)})
+}
+
+func failErr(jsonOut, debug bool, err error) {
+	writeError(jsonOut, errorBody(err, debug))
+}
+
+func errorBody(err error, debug bool) jsonErrorBody {
+	reason, delay := errs.ReasonOf(err)
+	body := jsonErrorBody{
+		Code:      i18n.ErrorCode(err),
+		Message:   i18n.ErrorTextWithDebug(err, debug),
+		Reason:    string(reason),
+		Retryable: i18n.ErrorRetryable(err),
+	}
+	if delay > 0 {
+		body.RetryAfter = 1 + int((delay-1)/time.Second)
+	}
+	return body
+}
+
+// writeError друкує на stderr текст або один JSON-рядок із тим самим текстом.
+// Код виходу вирішує викликач.
+func writeError(jsonOut bool, body jsonErrorBody) {
 	if !jsonOut {
-		errln(text)
+		errln(body.Message)
 		return
 	}
 	enc := json.NewEncoder(stderr)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(jsonError{Error: jsonErrorBody{Code: code, Message: text}}); err != nil {
-		errln(text)
+	if err := enc.Encode(jsonError{Error: body}); err != nil {
+		errln(body.Message)
 	}
-}
-
-// failErr — fail для помилки з класом: код і текст з однієї таблиці i18n.
-func failErr(jsonOut, debug bool, err error) {
-	fail(jsonOut, i18n.ErrorCode(err), i18n.ErrorTextWithDebug(err, debug))
 }
 
 type app struct {
@@ -417,6 +439,9 @@ func usageError(jsonOut bool) int {
 // версія модуля, яку Go вшиває з git (go build / go install), інакше "dev".
 var version = ""
 
+// features — кожен етап дописує в кінець назви доданих можливостей.
+var features = []string{"dry_run_range", "layout_plex", "error_reason"}
+
 func buildVersion() string {
 	if version != "" {
 		return version
@@ -430,8 +455,9 @@ func buildVersion() string {
 func cmdVersion(jsonOut bool) int {
 	if jsonOut {
 		return printJSON(struct {
-			Version string `json:"version"`
-		}{buildVersion()})
+			Version  string   `json:"version"`
+			Features []string `json:"features"`
+		}{buildVersion(), features})
 	}
 	outf(i18n.MsgVersion+"\n", buildVersion())
 	return 0

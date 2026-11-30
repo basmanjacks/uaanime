@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/basmanjacks/uaanime/internal/errs"
@@ -79,7 +81,12 @@ func Do(client *http.Client, req *http.Request) ([]byte, error) {
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: HTTP %d: %w", req.URL, res.StatusCode, errs.ErrProvider)
+		status := &StatusError{
+			URL:        req.URL.String(),
+			Code:       res.StatusCode,
+			RetryAfter: ParseRetryAfter(res.Header.Get("Retry-After"), time.Now()),
+		}
+		return nil, fmt.Errorf("%w: %w", status, errs.ErrProvider)
 	}
 	// +1 байт понад ліміт: рівно MaxBody не відрізнити від обрізаного більшого тіла.
 	body, err := io.ReadAll(io.LimitReader(res.Body, MaxBody+1))
@@ -90,6 +97,28 @@ func Do(client *http.Client, req *http.Request) ([]byte, error) {
 		return nil, fmt.Errorf("%s: відповідь завелика (> %d байт): %w", req.URL, MaxBody, errs.ErrProvider)
 	}
 	return body, nil
+}
+
+// ParseRetryAfter читає кількість секунд або HTTP-дату й обмежує затримку добою.
+func ParseRetryAfter(v string, now time.Time) time.Duration {
+	const limit = 24 * time.Hour
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	if strings.Trim(v, "0123456789") == "" {
+		seconds, err := strconv.ParseUint(v, 10, 64)
+		if err != nil {
+			// Рядок містить лише цифри, тому помилка означає переповнення.
+			return limit
+		}
+		return time.Duration(min(seconds, uint64(limit/time.Second))) * time.Second
+	}
+	when, err := http.ParseTime(v)
+	if err != nil {
+		return 0
+	}
+	return min(max(when.Sub(now), 0), limit)
 }
 
 // ErrSkip повертає фікстурний RoundTripper, якщо запит не з його домену —

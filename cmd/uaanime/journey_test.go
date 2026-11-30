@@ -1,11 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -32,14 +30,23 @@ import (
 // i18n і CLI-вивід на фікстурах; фейковий — лише плеєр. Кожен сценарій
 // відповідає критерію приймання з docs/build-brief.md.
 
-// fault — один інжектований збій: offline (помилка мережі) або порожня
-// відповідь 200 (хост живий, але потоку в ній немає).
-type fault int
+// fault — помилка транспорту або порожня HTTP-відповідь із заданим статусом.
+type fault struct {
+	err    error
+	status int
+	header http.Header
+}
 
-const (
-	faultOffline fault = iota + 1
-	faultEmptyBody
+var (
+	faultOffline   = fault{err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("інжектований збій мережі")}}
+	faultEmptyBody = fault{status: http.StatusOK}
 )
+
+type faultTimeout struct{}
+
+func (faultTimeout) Error() string   { return "інжектований таймаут" }
+func (faultTimeout) Timeout() bool   { return true }
+func (faultTimeout) Temporary() bool { return false }
 
 // faultTransport підміняє відповіді для точних URL (пріоритет) або цілих
 // доменів; решту делегує фікстурам. Мапи захищені м'ютексом: тест змінює
@@ -99,11 +106,12 @@ func (t *faultTransport) lookup(req *http.Request) fault {
 }
 
 func (t *faultTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	switch t.lookup(req) {
-	case faultOffline:
-		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("інжектований збій мережі")}
-	case faultEmptyBody:
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(nil)), Header: http.Header{}}, nil
+	f := t.lookup(req)
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.status != 0 {
+		return &http.Response{StatusCode: f.status, Body: http.NoBody, Header: f.header.Clone()}, nil
 	}
 	return t.next.RoundTrip(req)
 }

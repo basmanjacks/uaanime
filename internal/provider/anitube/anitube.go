@@ -30,7 +30,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -128,7 +130,7 @@ func (c *Client) Search(ctx context.Context, q string, page int) (provider.Page,
 	}
 	body, err := httpx.Do(c.http, req)
 	if err != nil {
-		return provider.Page{}, fmt.Errorf("пошук: %w", err)
+		return provider.Page{}, fmt.Errorf("пошук: %w", siteErr(err))
 	}
 	cards, err := parseCards(body)
 	if err != nil {
@@ -640,5 +642,21 @@ func (c *Client) get(ctx context.Context, rawURL, referer string) ([]byte, error
 		return nil, fmt.Errorf("створення запиту %s: %w: %w", rawURL, errs.ErrProvider, err)
 	}
 	setCommonHeaders(req, referer)
-	return httpx.Do(c.http, req)
+	body, err := httpx.Do(c.http, req)
+	return body, siteErr(err)
+}
+
+func siteErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	var status *httpx.StatusError
+	if errors.As(err, &status) {
+		return &errs.SiteError{Reason: errs.ReasonForStatus(status.Code), RetryAfter: status.RetryAfter, Err: err}
+	}
+	var netErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+		return &errs.SiteError{Reason: errs.ReasonTimeout, Err: err}
+	}
+	return err
 }

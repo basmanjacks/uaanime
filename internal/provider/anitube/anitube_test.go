@@ -2,6 +2,7 @@ package anitube
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/basmanjacks/uaanime/internal/errs"
 	"github.com/basmanjacks/uaanime/internal/httpx"
@@ -661,6 +663,79 @@ func TestTitleNameErrorClasses(t *testing.T) {
 				t.Fatalf("TitleName error = %v, очікував %v", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestTitleNameStatusReasons(t *testing.T) {
+	tests := []struct {
+		name       string
+		code       int
+		retryAfter string
+		want       errs.Reason
+		delay      time.Duration
+	}{
+		{"429", 429, "60", errs.ReasonRateLimited, time.Minute},
+		{"503", 503, "", errs.ReasonSiteDown, 0},
+		{"520", 520, "", errs.ReasonSiteDown, 0},
+		{"403", 403, "", errs.ReasonBlocked, 0},
+		{"404", 404, "", errs.ReasonUnknown, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := New(httpx.NewClient(roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: tt.code,
+					Header:     http.Header{"Retry-After": {tt.retryAfter}},
+					Body:       http.NoBody,
+				}, nil
+			})))
+			_, err := client.TitleName(t.Context(), CanonicalRef("title-multi-studio"))
+			if !errors.Is(err, errs.ErrProvider) {
+				t.Fatalf("TitleName error = %v, очікував ErrProvider", err)
+			}
+			if got, delay := errs.ReasonOf(err); got != tt.want || delay != tt.delay {
+				t.Fatalf("ReasonOf(%v) = (%q, %v), очікував (%q, %v)", err, got, delay, tt.want, tt.delay)
+			}
+		})
+	}
+}
+
+func TestTitleNameTransportReasons(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want errs.Reason
+	}{
+		{"тайм-аут", &net.DNSError{IsTimeout: true}, errs.ReasonTimeout},
+		{"вичерпано час контексту", context.DeadlineExceeded, errs.ReasonTimeout},
+		{"помилка DNS", &net.DNSError{IsNotFound: true}, errs.ReasonUnknown},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := New(httpx.NewClient(roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return nil, tt.err
+			})))
+			_, err := client.TitleName(t.Context(), CanonicalRef("title-multi-studio"))
+			if !errs.Offline(err) {
+				t.Fatalf("TitleName error = %v, очікував помилку з'єднання", err)
+			}
+			if got, delay := errs.ReasonOf(err); got != tt.want || delay != 0 {
+				t.Fatalf("ReasonOf(%v) = (%q, %v), очікував (%q, 0)", err, got, delay, tt.want)
+			}
+		})
+	}
+}
+
+func TestSearchPostStatusReason(t *testing.T) {
+	client := New(httpx.NewClient(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method != http.MethodPost {
+			t.Fatalf("метод пошуку = %q, очікував POST", req.Method)
+		}
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+	})))
+	_, err := client.Search(t.Context(), "фрірен", 1)
+	if got, delay := errs.ReasonOf(err); got != errs.ReasonSiteDown || delay != 0 {
+		t.Fatalf("ReasonOf(%v) = (%q, %v), очікував site_down без затримки", err, got, delay)
 	}
 }
 

@@ -239,7 +239,8 @@ func dryRunEpisode(ctx context.Context, eng *playback.Engine, f *httpx.Fetcher, 
 	out := dryRunResult{ID: titleID(ref), Episode: ep}
 	fail := func(err error) dryRunResult {
 		out.err = err
-		out.Error = &jsonErrorBody{Code: i18n.ErrorCode(err), Message: i18n.ErrorTextWithDebug(err, debug)}
+		body := errorBody(err, debug)
+		out.Error = &body
 		return out
 	}
 	selected, err := eng.ResolveWith(ctx, ref, ep, h, nil)

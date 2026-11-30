@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/basmanjacks/uaanime/internal/errs"
 )
@@ -157,6 +158,51 @@ func TestDoClassifiesHTTPErrorAsProvider(t *testing.T) {
 	}
 	if errs.Offline(err) {
 		t.Fatalf("503 класифіковано як офлайн: %v", err)
+	}
+	if reason, delay := errs.ReasonOf(err); reason != errs.ReasonUnknown || delay != 0 {
+		t.Fatalf("ReasonOf(%v) = (%q, %v), очікував невідому причину без затримки", err, reason, delay)
+	}
+}
+
+func TestDoReturnsStatusAndRetryAfter(t *testing.T) {
+	const rawURL = "https://example.test/x"
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusTooManyRequests,
+			Body:       http.NoBody,
+			Header:     http.Header{"Retry-After": {"30"}},
+		}, nil
+	})}
+	_, err := Do(client, mustRequest(t, rawURL))
+	var status *StatusError
+	if !errors.As(err, &status) || status.Code != 429 || status.URL != rawURL || status.RetryAfter != 30*time.Second {
+		t.Fatalf("Do error = %v, StatusError = %+v, очікував %s, 429, 30 с", err, status, rawURL)
+	}
+	if want := rawURL + ": HTTP 429: " + errs.ErrProvider.Error(); err.Error() != want || !errors.Is(err, errs.ErrProvider) {
+		t.Fatalf("Do error = %q, очікував %q і клас ErrProvider", err, want)
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	now := time.Date(2026, time.November, 30, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		value string
+		want  time.Duration
+	}{
+		{"120", 120 * time.Second},
+		{now.Add(90 * time.Second).Format(http.TimeFormat), 90 * time.Second},
+		{now.Add(-time.Minute).Format(http.TimeFormat), 0},
+		{now.Add(48 * time.Hour).Format(http.TimeFormat), 24 * time.Hour},
+		{"abc", 0},
+		{"-1", 0},
+		{"999999", 24 * time.Hour},
+		{"999999999999999999999999", 24 * time.Hour},
+		{"999999999999999999999999abc", 0},
+	}
+	for _, tt := range tests {
+		if got := ParseRetryAfter(tt.value, now); got != tt.want {
+			t.Errorf("ParseRetryAfter(%q) = %v, очікував %v", tt.value, got, tt.want)
+		}
 	}
 }
 

@@ -181,8 +181,9 @@ func (f *Fetcher) newRequest(ctx context.Context, rawURL string, headers map[str
 // протухло і повтор дасть рівно те саме. Unwrap веде до ErrProvider, тож усі
 // наявні errors.Is(err, errs.ErrProvider) лишаються правдою.
 type StatusError struct {
-	URL  string
-	Code int
+	URL        string
+	Code       int
+	RetryAfter time.Duration
 }
 
 func (e *StatusError) Error() string { return fmt.Sprintf("%s: HTTP %d", e.URL, e.Code) }
