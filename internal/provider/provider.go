@@ -6,6 +6,7 @@ package provider
 import (
 	"context"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -54,6 +55,20 @@ type TitleCard struct {
 	Studios  []string `json:"studios,omitempty"`
 	HasDub   bool     `json:"has_dub,omitempty"`
 	HasSub   bool     `json:"has_sub,omitempty"`
+}
+
+// TitleInfo — метадані зі сторінки тайтлу. Відсутні поля мають нульові значення.
+type TitleInfo struct {
+	TitleRef
+	OriginalName string     `json:"original_name,omitempty"`
+	Year         int        `json:"year,omitempty"`
+	EpAired      int        `json:"episodes_aired,omitempty"`
+	EpTotal      int        `json:"episodes_total,omitempty"` // 0 — загальна кількість невідома
+	Genres       []string   `json:"genres,omitempty"`
+	Rating       float64    `json:"rating,omitempty"`
+	Votes        int        `json:"votes,omitempty"`
+	Related      []TitleRef `json:"related,omitempty"` // інші тайтли франшизи
+	Poster       string     `json:"poster,omitempty"`  // абсолютний HTTPS URL або порожній рядок
 }
 
 type Page struct {
@@ -109,6 +124,12 @@ type Provider interface {
 // отримують ref лише зі слага, а назва потрібна для папки на диску й для бібліотеки.
 type Namer interface {
 	TitleName(ctx context.Context, ref TitleRef) (string, error)
+}
+
+// Informer — провайдер, що читає метадані зі сторінки тайтлу. Опційний:
+// не кожен провайдер віддає подробиці про тайтл.
+type Informer interface {
+	Info(ctx context.Context, ref TitleRef) (TitleInfo, error)
 }
 
 // TitleSourcer — провайдер, що віддає джерела ВСІХ серій тайтлу одним
@@ -312,6 +333,27 @@ func CleanCards(cards []TitleCard) []TitleCard {
 		}
 	}
 	return out
+}
+
+// CleanInfo чистить рядки метаданих. URL уже перевірені або побудовані провайдером.
+func CleanInfo(info TitleInfo) TitleInfo {
+	info.TitleRef = cleanTitleRef(info.TitleRef)
+	info.OriginalName = CleanText(info.OriginalName)
+	info.Genres = cleanStrings(info.Genres)
+	info.Poster = CleanText(info.Poster)
+	info.Related = slices.Clone(info.Related)
+	for i, ref := range info.Related {
+		info.Related[i] = cleanTitleRef(ref)
+	}
+	return info
+}
+
+func cleanTitleRef(ref TitleRef) TitleRef {
+	ref.Provider = CleanText(ref.Provider)
+	ref.Slug = CleanText(ref.Slug)
+	ref.Name = CleanText(ref.Name)
+	ref.URL = CleanText(ref.URL)
+	return ref
 }
 
 // CleanEpisode чистить студію й тип. Порожня студія лишається: сайт буває не

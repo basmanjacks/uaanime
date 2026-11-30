@@ -276,6 +276,9 @@ var commands = map[string]command{
 	"search": {readOnly: true, minArgs: 2, run: func(a *app, ctx context.Context, args []string, opt options) int {
 		return a.cmdSearch(ctx, strings.Join(args[1:], " "), opt.json)
 	}},
+	"info": {readOnly: true, minArgs: 2, maxArgs: 2, run: func(a *app, ctx context.Context, args []string, _ options) int {
+		return a.cmdInfo(ctx, args[1])
+	}},
 	"episodes": {readOnly: true, minArgs: 2, maxArgs: 2, run: func(a *app, ctx context.Context, args []string, opt options) int {
 		return a.cmdEpisodes(ctx, args[1], opt)
 	}},
@@ -440,7 +443,7 @@ func usageError(jsonOut bool) int {
 var version = ""
 
 // features — кожен етап дописує в кінець назви доданих можливостей.
-var features = []string{"dry_run_range", "layout_plex", "error_reason"}
+var features = []string{"dry_run_range", "layout_plex", "error_reason", "info"}
 
 func buildVersion() string {
 	if version != "" {

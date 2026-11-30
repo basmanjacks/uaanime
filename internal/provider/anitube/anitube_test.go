@@ -741,7 +741,7 @@ func TestSearchPostStatusReason(t *testing.T) {
 
 // Назва зі сторінки — недовірений текст (те саме правило, що й для карток).
 func TestParseTitleNameIsCleaned(t *testing.T) {
-	name, err := parseTitleName([]byte("<h2 id-mal=\"\">Тайтл\x1b[2J<ul class=\"reset moder\"><li>ред.</li></ul></h2>"))
+	_, name, err := parseNamedTitlePage([]byte("<h2 id-mal=\"\">Тайтл\x1b[2J<ul class=\"reset moder\"><li>ред.</li></ul></h2>"), baseURL)
 	if err != nil {
 		t.Fatalf("parseTitleName: %v", err)
 	}

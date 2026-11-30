@@ -42,6 +42,7 @@ var syntheticTitles = []struct {
 	// непідтримуваному хості, субтитри K0wbassa на ashdi; серія 3: усі
 	// релізи лише на непідтримуваному хості.
 	{"title-synthetic-hosts", "9000001-synthetic-hosts"},
+	{"title-synthetic-ongoing", "9000002-synthetic-ongoing"},
 }
 
 // fixtureTitles — канонічні й синтетичні тайтли разом, для транспорту.

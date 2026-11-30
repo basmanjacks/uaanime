@@ -8,6 +8,7 @@ const (
 	MsgUsage = `використання:
   uaanime                              # TUI
   uaanime search <запит> [--json]
+  uaanime info <title-id> [--json]
   uaanime episodes <title-id> [--fresh] [--json]
   uaanime resolve <title-id> <серія> [--studio назва] [--kind тип] [--json]
   uaanime play <title-id> <серія> [--dry-run]
@@ -54,6 +55,20 @@ const (
 	MsgOffline                  = "немає з'єднання — перевір інтернет"
 	MsgInternalError            = "внутрішня помилка: %v"
 	MsgOfflineCache             = "Немає мережі — показую збережені дані"
+
+	// Вивід команди info.
+	MsgInfoName            = "Назва: %s"
+	MsgInfoOriginalName    = "Оригінальна назва: %s"
+	MsgInfoYear            = "Рік: %d"
+	MsgInfoStatus          = "Статус: %s"
+	MsgInfoOngoing         = "триває"
+	MsgInfoCompleted       = "завершено"
+	MsgInfoEpisodes        = "Серії: %d з %d"
+	MsgInfoEpisodesUnknown = "Серії: %d з ?"
+	MsgInfoGenres          = "Жанри: %s"
+	MsgInfoRating          = "Рейтинг: %g (%d)"
+	MsgInfoPoster          = "Постер: %s"
+	MsgInfoUnsupported     = "джерело %s не надає відомостей про тайтл: %w"
 
 	// doctor
 	MsgDoctorPlayerOK      = "%s: знайдено"

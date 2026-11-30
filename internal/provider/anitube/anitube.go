@@ -9,7 +9,7 @@
 //     (сезонний топ у div.box з h2 «Найкраще», новинки — у div.news_2);
 //   - сторінка тайтлу містить JS-змінну dle_login_hash; id новини — це числовий
 //     префікс слага (JS-змінна news_id є не всюди, data-news_id — fallback);
-//   - назва тайтлу (перевірено 2026-09-17) — <h2 id-mal=""> у правій колонці
+//   - назва тайтлу (перевірено 2026-11-30) — <h2 id-mal=""> у правій колонці
 //     div.rcol; див. parseTitleName;
 //   - плейлисти (перевірено 2026-09-01): GET /engine/ajax/playlists.php?news_id=N&xfield=playlist&user_hash=H →
 //     JSON {success, response}, response — HTML зі <li>: навігаційні (лише data-id)
@@ -410,14 +410,23 @@ func (c *Client) TitleName(ctx context.Context, ref provider.TitleRef) (string, 
 	if err != nil {
 		return "", err
 	}
-	name, err := parseTitleName(page)
-	if err != nil {
-		return "", fmt.Errorf("%s: %w", pageURL, err)
-	}
-	return name, nil
+	_, name, err := parseNamedTitlePage(page, pageURL)
+	return name, err
 }
 
-// Заголовок сторінки тайтлу (перевірено 2026-09-17 на всіх фікстурах title-*.html):
+func parseNamedTitlePage(page []byte, pageURL string) (*goquery.Document, string, error) {
+	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(page))
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: назва тайтлу: розбір HTML: %w: %w", pageURL, errs.ErrProvider, err)
+	}
+	name, err := parseTitleName(doc)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", pageURL, err)
+	}
+	return doc, name, nil
+}
+
+// Заголовок сторінки тайтлу (перевірено 2026-11-30 на фікстурах title-*.html):
 //
 //	<div class="rcol" …><h2 id-mal="">Фрірен, що проводжає в останню путь (1 сезон)
 //	   <ul class="reset moder">…</ul></h2>
@@ -427,11 +436,7 @@ func (c *Client) TitleName(ctx context.Context, ref provider.TitleRef) (string, 
 // дали б ту саму назву з хвостом «українською онлайн», який довелося б різати
 // рядковими правилами, — зайва здогадка там, де є чистий вузол. Вкладений
 // <ul class="reset moder"> — кнопки модератора, у назву вони не входять.
-func parseTitleName(page []byte) (string, error) {
-	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(page))
-	if err != nil {
-		return "", fmt.Errorf("назва тайтлу: розбір HTML: %w: %w", errs.ErrProvider, err)
-	}
+func parseTitleName(doc *goquery.Document) (string, error) {
 	h2 := doc.Find("h2[id-mal]").First()
 	h2.Find("ul").Remove()
 	name := provider.CleanText(h2.Text())
