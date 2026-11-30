@@ -443,7 +443,7 @@ func usageError(jsonOut bool) int {
 var version = ""
 
 // features — кожен етап дописує в кінець назви доданих можливостей.
-var features = []string{"dry_run_range", "layout_plex", "error_reason", "info"}
+var features = []string{"dry_run_range", "layout_plex", "error_reason", "info", "layout_auto"}
 
 func buildVersion() string {
 	if version != "" {

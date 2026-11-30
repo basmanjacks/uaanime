@@ -483,7 +483,7 @@ func TestVersion(t *testing.T) {
 		if v.Version == "" || v.Version != buildVersion() {
 			t.Fatalf("%v: version = %q", args, v.Version)
 		}
-		want := []string{"dry_run_range", "layout_plex", "error_reason", "info"}
+		want := []string{"dry_run_range", "layout_plex", "error_reason", "info", "layout_auto"}
 		if !slices.Equal(v.Features, want) {
 			t.Fatalf("%v: features = %v, очікував %v", args, v.Features, want)
 		}

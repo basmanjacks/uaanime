@@ -58,11 +58,39 @@ func (a *app) cmdDownload(id string, ep int, opt options) int {
 	if !ok {
 		return usageError(a.json)
 	}
-	// Назва тайтлу здобувається ДО підказок: з неї завантажувач збирає ім'я
-	// папки, ім'я файла, sidecar і marker. Окремий короткий тайм-аут — качати
-	// можна й годину, а от чекати на назву стільки ж безглуздо.
+	if opt.layout == download.LayoutAuto {
+		if _, err := download.AutoLayout(dir, ref); err != nil {
+			a.printCommandError(err)
+			return 1
+		}
+	}
+	// Назва потрібна до зняття підказок, а Info доповнює marker тим самим запитом.
+	meta := download.MarkerMeta(dir, ref)
+	if ref.Name == "" {
+		if t := a.lib.TitleByRef(ref); t != nil {
+			ref.Name = t.Name
+		}
+	}
 	nameCtx, cancelName := context.WithTimeout(sigCtx, nameTimeout)
-	ref = a.namedRef(nameCtx, ref)
+	if informer, ok := a.provider.(provider.Informer); ok {
+		if ref.Name == "" || meta.OriginalName == "" || meta.Year == 0 {
+			if info, err := informer.Info(nameCtx, ref); err == nil {
+				if ref.Name == "" {
+					ref.Name = info.Name
+				}
+				if meta.OriginalName == "" {
+					meta.OriginalName = info.OriginalName
+				}
+				if meta.Year == 0 {
+					meta.Year = info.Year
+				}
+			}
+		}
+	} else if namer, ok := a.provider.(provider.Namer); ok && ref.Name == "" {
+		if name, err := namer.TitleName(nameCtx, ref); err == nil {
+			ref.Name = name
+		}
+	}
 	cancelName()
 
 	eng := a.engineWithoutPlayer()
@@ -113,6 +141,7 @@ func (a *app) cmdDownload(id string, ep int, opt options) int {
 		Height:  opt.quality,
 		Dir:     dir,
 		Layout:  opt.layout,
+		Meta:    meta,
 		Resolve: resolve,
 	})
 	if err != nil {

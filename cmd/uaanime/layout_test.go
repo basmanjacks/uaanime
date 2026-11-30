@@ -2,16 +2,21 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/basmanjacks/uaanime/internal/download"
 	"github.com/basmanjacks/uaanime/internal/downloadtest"
 	"github.com/basmanjacks/uaanime/internal/i18n"
+	"github.com/basmanjacks/uaanime/internal/library"
+	"github.com/basmanjacks/uaanime/internal/store"
 )
 
 // Наскрізні сценарії `download --layout plex` на фікстурах: два тайтли-сезони
@@ -21,7 +26,44 @@ const (
 	fixtureSeason2ID = "anitube:5663-frren-scho-provodzhaye-v-ostannyu-put-2-sezon"
 	// fixtureShowName — назва серіалу без позначки сезону.
 	fixtureShowName = "Фрірен, що проводжає в останню путь"
+	fixtureOriginal = "Sousou no Frieren"
+	fixtureYear     = 2023
 )
+
+type layoutRequestCounter struct {
+	http.RoundTripper
+	titleURL string
+	all      atomic.Int32
+	title    atomic.Int32
+}
+
+func (c *layoutRequestCounter) RoundTrip(req *http.Request) (*http.Response, error) {
+	c.all.Add(1)
+	if req.URL.String() == c.titleURL {
+		c.title.Add(1)
+	}
+	return c.RoundTripper.RoundTrip(req)
+}
+
+func countLayoutRequests(t *testing.T) *layoutRequestCounter {
+	t.Helper()
+	saved := newTransport
+	counter := &layoutRequestCounter{RoundTripper: saved(), titleURL: fixtureRef(t).URL}
+	newTransport = func() http.RoundTripper { return counter }
+	t.Cleanup(func() { newTransport = saved })
+	return counter
+}
+
+func writeFixtureLayoutMarker(t *testing.T, folder, name string) {
+	t.Helper()
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ref := fixtureRef(t)
+	if err := download.WriteMarker(folder, download.Marker{Provider: ref.Provider, Slug: ref.Slug, Name: name}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // rePlexFile — «<Серіал> - S01E01 - <Студія> [<Тип>, 720p].ts».
 func rePlexFile(season string) *regexp.Regexp {
@@ -108,6 +150,128 @@ func TestDownloadLayoutPlex(t *testing.T) {
 	}
 }
 
+func TestDownloadLayoutAutoNew(t *testing.T) {
+	dataDir, dlDir, _ := downloadEnv(t, downloadtest.HLSOptions{})
+	requests := countLayoutRequests(t)
+	res := downloadJSON(t, fixtureTitleID, "1", "--quality", "720", "--dir", dlDir, "--layout", "auto")
+	season := filepath.Join(dlDir, fixtureShowName, "Season 01")
+	if filepath.Dir(res.Path) != season || !rePlexFile("01").MatchString(filepath.Base(res.Path)) {
+		t.Fatalf("шлях = %q, очікував файл Plex у %q", res.Path, season)
+	}
+	if m, ok := download.ReadMarker(season); !ok || m.Name != fixtureTitleName || m.OriginalName != fixtureOriginal || m.Year != fixtureYear {
+		t.Fatalf("marker нової теки = %+v, %v", m, ok)
+	}
+	// Один запит для Info та один для джерел серії.
+	if got := requests.title.Load(); got != 2 {
+		t.Fatalf("запитів сторінки тайтлу = %d, очікував 2", got)
+	}
+
+	s, err := store.Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib := &library.Library{}
+	ref := fixtureRef(t)
+	ref.Name = fixtureTitleName
+	lib.EnsureTitle(ref, store.NewID)
+	if err := s.SaveLibrary(lib); err != nil {
+		t.Fatal(err)
+	}
+	downloadJSON(t, fixtureTitleID, "2", "--quality", "720", "--dir", dlDir, "--layout", "auto")
+	if got := requests.title.Load(); got != 3 {
+		t.Fatalf("запитів сторінки після двох завантажень = %d, очікував 3", got)
+	}
+}
+
+func TestDownloadLayoutAutoExisting(t *testing.T) {
+	for _, rel := range []string{"Власна тека", filepath.Join("Власний серіал", "Season 01 [4465]")} {
+		t.Run(rel, func(t *testing.T) {
+			_, dlDir, _ := downloadEnv(t, downloadtest.HLSOptions{})
+			folder := filepath.Join(dlDir, rel)
+			const markerName = "Моя назва тайтлу"
+			writeFixtureLayoutMarker(t, folder, markerName)
+			path := filepath.Join(folder, ".uaanime-title.json")
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			mustJSON(t, string(data), &fields)
+			fields["bot_note"] = json.RawMessage(`{"saved":true}`)
+			if err := store.WriteAtomic(path, fields); err != nil {
+				t.Fatal(err)
+			}
+
+			res := downloadJSON(t, fixtureTitleID, "1", "--quality", "720", "--dir", dlDir, "--layout=auto")
+			if filepath.Dir(res.Path) != folder {
+				t.Fatalf("шлях = %q, очікував файл у %q", res.Path, folder)
+			}
+			if m, ok := download.ReadMarker(folder); !ok || m.Name != markerName || m.OriginalName != fixtureOriginal || m.Year != fixtureYear {
+				t.Fatalf("оновлений marker = %+v, %v", m, ok)
+			}
+			data, err = os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var updated map[string]json.RawMessage
+			mustJSON(t, string(data), &updated)
+			var note map[string]bool
+			mustJSON(t, string(updated["bot_note"]), &note)
+			if !note["saved"] {
+				t.Fatalf("bot_note = %s", updated["bot_note"])
+			}
+		})
+	}
+}
+
+func TestDownloadLayoutAutoConflict(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(*testing.T, string)
+	}{
+		{"кілька тек", func(t *testing.T, dir string) {
+			writeFixtureLayoutMarker(t, filepath.Join(dir, fixtureTitleName), fixtureTitleName)
+			writeFixtureLayoutMarker(t, filepath.Join(dir, fixtureShowName, "Season 01"), fixtureTitleName)
+		}},
+		{"перенесення", func(t *testing.T, dir string) {
+			flag := download.MigrationFlagPath(dir)
+			if err := os.MkdirAll(filepath.Dir(flag), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(flag, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := cliEnv(t)
+			dir := t.TempDir()
+			tc.setup(t, dir)
+			requests := countLayoutRequests(t)
+			before := walkDir(t, dir)
+			beforeData := walkDir(t, dataDir)
+
+			code, out, errOut := runCLI(t, "download", fixtureTitleID, "1", "--dir", dir, "--layout", "auto", "--json")
+			mustExit(t, 1, code, out, errOut)
+			if got := jsonErrorOf(t, out, errOut); got.Code != "layout_conflict" {
+				t.Errorf("помилка = %+v, очікував layout_conflict", got)
+			}
+			if got := requests.all.Load(); got != 0 {
+				t.Errorf("запитів при конфлікті = %d, очікував 0", got)
+			}
+			if after := walkDir(t, dir); !slices.Equal(after, before) {
+				t.Errorf("дерево завантажень змінилося: %v → %v", before, after)
+			}
+			if after := walkDir(t, dataDir); !slices.Equal(after, beforeData) {
+				t.Errorf("дерево даних змінилося: %v → %v", beforeData, after)
+			}
+			if _, err := os.Stat(download.LocksDir(dir)); !os.IsNotExist(err) {
+				t.Errorf("тека локів після конфлікту: %v", err)
+			}
+		})
+	}
+}
+
 // Типова розкладка не змінилася: без прапорця і з --layout default — той
 // самий шлях, що й до етапу 5. Plex-файл того самого релізу її не блокує.
 func TestDownloadLayoutDefaultUnchanged(t *testing.T) {
@@ -115,6 +279,10 @@ func TestDownloadLayoutDefaultUnchanged(t *testing.T) {
 	reDefault := regexp.MustCompile(`^` + regexp.QuoteMeta(fixtureTitleName) + ` - 01 - [^/]+ \[[^\]]+, 720p\]\.ts$`)
 
 	plex := downloadJSON(t, fixtureTitleID, "1", "--quality", "720", "--dir", dlDir, "--layout", "plex")
+	plexMarker, ok := download.ReadMarker(filepath.Dir(plex.Path))
+	if !ok || plexMarker.Slug != fixtureRef(t).Slug {
+		t.Fatalf("marker Plex до типового завантаження = %+v, %v", plexMarker, ok)
+	}
 	def := downloadJSON(t, fixtureTitleID, "1", "--quality", "720", "--dir", dlDir)
 	folder := filepath.Join(dlDir, fixtureTitleName)
 	if filepath.Dir(def.Path) != folder || !reDefault.MatchString(filepath.Base(def.Path)) {
@@ -185,7 +353,7 @@ func TestDownloadLayoutUsage(t *testing.T) {
 			t.Fatalf("%v = %d\nstdout: %s\nstderr: %s", args, code, out, errOut)
 		}
 	}
-	mustContain(t, "usage", i18n.MsgUsage, "--layout")
+	mustContain(t, "usage", i18n.MsgUsage, "--layout plex|auto")
 }
 
 // Збережене в plex-розкладці грає з диска так само, як і в типовій.

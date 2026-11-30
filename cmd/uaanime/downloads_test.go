@@ -58,14 +58,14 @@ func downloadsFixture(t *testing.T) (dir string, mod time.Time) {
 	putSaved(t, filepath.Join(pf, "Псайрен - 06 - FanVoxUA [Озв, 720p].ts"), 20, sc(psay, 6, "FanVoxUA", provider.KindVoiceover, 720), mod)
 	putSaved(t, filepath.Join(pf, "Псайрен - 02 - Хтось [Саб, 480p].ts"), 10, nil, mod)
 
-	bf := filepath.Join(dir, "Чорна конюшина")
+	bf := filepath.Join(dir, "Чорна конюшина", "Season 02")
 	if err := os.MkdirAll(bf, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := download.WriteMarker(bf, download.Marker{Provider: black.Provider, Slug: black.Slug, Name: black.Name}); err != nil {
 		t.Fatal(err)
 	}
-	putSaved(t, filepath.Join(bf, "Чорна конюшина - 03 - FanVoxUА [Озв, 1080p].ts"), 40, sc(black, 3, "FanVoxUА", provider.KindVoiceover, 1080), mod)
+	putSaved(t, filepath.Join(bf, "Чорна конюшина - S02E03 [1080p].ts"), 40, sc(black, 3, "", provider.KindMulti, 1080), mod)
 
 	// Чужа тека: файл за нашим шаблоном імені, але ні marker-а, ні sidecar-а.
 	putSaved(t, filepath.Join(dir, "Чуже", "Чуже - 01 - X [Озв, 1080p].ts"), 50, nil, mod)
@@ -81,10 +81,11 @@ func TestDownloadsJSON(t *testing.T) {
 	var got []downloadsTitle
 	mustJSON(t, out, &got)
 
-	pf, bf := filepath.Join(dir, "Псайрен"), filepath.Join(dir, "Чорна конюшина")
+	pf, show := filepath.Join(dir, "Псайрен"), filepath.Join(dir, "Чорна конюшина")
+	bf := filepath.Join(show, "Season 02")
 	const modified = "2026-11-16T19:09:58Z"
 	want := []downloadsTitle{
-		{ID: "anitube:6108-psay", Name: "Псайрен", Folders: []string{pf}, Episodes: []downloadsEpisode{
+		{ID: "anitube:6108-psay", Name: "Псайрен", Folders: []string{pf}, Layout: "default", Episodes: []downloadsEpisode{
 			{Number: 2, Files: []downloadsFile{
 				{Path: filepath.Join(pf, "Псайрен - 02 - Хтось [Саб, 480p].ts"), Height: 480, Bytes: 10, Modified: modified},
 			}},
@@ -93,9 +94,9 @@ func TestDownloadsJSON(t *testing.T) {
 				{Path: filepath.Join(pf, "Псайрен - 06 - Рідний Голос [Озв, 1080p].ts"), Studio: "Рідний Голос", Kind: provider.KindVoiceover, Height: 1080, Bytes: 30, Modified: modified, Known: true},
 			}},
 		}},
-		{ID: "anitube:6000-chorna", Name: "Чорна конюшина", Folders: []string{bf}, Episodes: []downloadsEpisode{
+		{ID: "anitube:6000-chorna", Name: "Чорна конюшина", Folders: []string{bf}, Layout: "plex", Season: 2, ShowFolder: show, Episodes: []downloadsEpisode{
 			{Number: 3, Files: []downloadsFile{
-				{Path: filepath.Join(bf, "Чорна конюшина - 03 - FanVoxUА [Озв, 1080p].ts"), Studio: "FanVoxUА", Kind: provider.KindVoiceover, Height: 1080, Bytes: 40, Modified: modified, Known: true},
+				{Path: filepath.Join(bf, "Чорна конюшина - S02E03 [1080p].ts"), Studio: "", Kind: provider.KindMulti, Height: 1080, Bytes: 40, Modified: modified, Known: true},
 			}},
 		}},
 	}
@@ -106,6 +107,16 @@ func TestDownloadsJSON(t *testing.T) {
 	}
 	if strings.Contains(out, "Чуже") {
 		t.Fatalf("чужа тека потрапила у вивід: %s", out)
+	}
+
+	var titles []map[string]json.RawMessage
+	mustJSON(t, out, &titles)
+	for i := range want {
+		keys := keysOf(titles[i])
+		slices.Sort(keys)
+		if strings.Join(keys, ",") != "episodes,folders,id,layout,name,season,show_folder" {
+			t.Fatalf("поля тайтлу = %v", keys)
+		}
 	}
 
 	// Ключі файла — рівно ті, що в контракті, навіть для невідомого файла.
@@ -125,6 +136,30 @@ func TestDownloadsJSON(t *testing.T) {
 	_, again, _ := runCLI(t, "downloads", "--dir", dir, "--json")
 	if again != out {
 		t.Fatalf("вивід нестабільний:\n%s\n---\n%s", out, again)
+	}
+}
+
+func TestDownloadsJSONMixedLayout(t *testing.T) {
+	cliEnv(t)
+	dir, mod := downloadsFixture(t)
+	show := filepath.Join(dir, "Псайрен Plex")
+	season := filepath.Join(show, "Season 03 [6108]")
+	putSaved(t, filepath.Join(season, "Псайрен - S03E01.ts"), 10, &download.Sidecar{
+		Provider: "anitube", Slug: "6108-psay", Name: "Псайрен", Episode: 1, Kind: provider.KindMulti,
+	}, mod)
+
+	code, out, errOut := runCLI(t, "downloads", "--dir", dir, "--json")
+	mustExit(t, 0, code, out, errOut)
+	var got []struct {
+		ID         string `json:"id"`
+		Layout     string `json:"layout"`
+		Season     int    `json:"season"`
+		ShowFolder string `json:"show_folder"`
+	}
+	mustJSON(t, out, &got)
+	if len(got) != 2 || got[0].ID != "anitube:6108-psay" || got[0].Layout != "mixed" ||
+		got[0].Season != 3 || got[0].ShowFolder != show {
+		t.Fatalf("змішана розкладка = %+v", got)
 	}
 }
 

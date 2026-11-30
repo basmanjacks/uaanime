@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/basmanjacks/uaanime/internal/download"
@@ -15,10 +17,13 @@ import (
 // присутні (без omitempty): скрипт читає стабільну форму, а невідоме значення
 // — це порожній рядок чи 0, а не відсутній ключ.
 type downloadsTitle struct {
-	ID       string             `json:"id"`
-	Name     string             `json:"name"`
-	Folders  []string           `json:"folders"`
-	Episodes []downloadsEpisode `json:"episodes"`
+	ID         string             `json:"id"`
+	Name       string             `json:"name"`
+	Folders    []string           `json:"folders"`
+	Episodes   []downloadsEpisode `json:"episodes"`
+	Layout     string             `json:"layout"`
+	Season     int                `json:"season"`
+	ShowFolder string             `json:"show_folder"`
 }
 
 type downloadsEpisode struct {
@@ -53,6 +58,22 @@ func savedListing(dir string) []downloadsTitle {
 			Name:     t.Ref.Name,
 			Folders:  append([]string{}, t.Folders...),
 			Episodes: make([]downloadsEpisode, 0, len(t.Files)),
+			Layout:   string(download.LayoutDefault),
+		}
+		for i, folder := range t.Folders {
+			layout := download.FolderLayout(dir, folder)
+			if i == 0 {
+				dt.Layout = string(layout)
+			} else if dt.Layout != string(layout) {
+				dt.Layout = "mixed"
+			}
+			if layout == download.LayoutPlex && dt.ShowFolder == "" {
+				dt.ShowFolder = filepath.Dir(folder)
+				digits, _, _ := strings.Cut(strings.TrimPrefix(filepath.Base(folder), "Season "), " ")
+				if season, err := strconv.Atoi(digits); err == nil {
+					dt.Season = season
+				}
+			}
 		}
 		for num, files := range t.Files {
 			de := downloadsEpisode{Number: num, Files: make([]downloadsFile, 0, len(files))}

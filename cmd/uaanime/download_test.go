@@ -400,7 +400,7 @@ func TestDownloadNamesTitleFromProvider(t *testing.T) {
 func TestDownloadDryRun(t *testing.T) {
 	_, dlDir, _ := downloadEnv(t, downloadtest.HLSOptions{})
 
-	code, out, errOut := runCLI(t, "download", fixtureTitleID, "1", "--dry-run", "--json", "--dir", "relative/dir")
+	code, out, errOut := runCLI(t, "download", fixtureTitleID, "1", "--dry-run", "--json", "--dir", "relative/dir", "--layout", "auto")
 	if code != 0 {
 		t.Fatalf("download --dry-run --json = %d, want 0\nstderr: %s", code, errOut)
 	}

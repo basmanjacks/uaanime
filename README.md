@@ -136,10 +136,11 @@ Headless-команди (для скриптів і перевірок):
 
 ```bash
 uaanime search "фрірен" --json
+uaanime info <title-id> --json
 uaanime episodes <title-id> [--fresh] --json
 uaanime resolve <title-id> <серія> [--studio назва] [--kind тип] --json
 uaanime play <title-id> <серія> [--dry-run]
-uaanime download <title-id> <серія> [--studio назва] [--kind тип] [--quality 1080] [--dir шлях] [--layout plex] [--json]
+uaanime download <title-id> <серія> [--studio назва] [--kind тип] [--quality 1080] [--dir шлях] [--layout plex|auto] [--json]
 uaanime download <title-id> <серія|N-M> --dry-run [--studio назва] [--kind тип] [--json]
 uaanime downloads [--dir шлях] [--json]
 uaanime doctor
@@ -159,8 +160,17 @@ uaanime version [--json]     # або uaanime --version
 код виходу той самий (1 — збій, 2 — помилка вжитку):
 
 ```json
-{"error":{"code":"host_unsupported","message":"для серії є релізи, але жоден відеохост поки не підтримується"}}
+{"error":{"code":"provider","message":"Джерело недоступне — спробуй пізніше.","reason":"rate_limited","retryable":true,"retry_after":120}}
 ```
+
+`reason` і `retryable` є завжди, `retry_after` — лише коли сайт сам назвав затримку
+(`Retry-After`, ціле число секунд). `reason` описує відповідь **сайту-каталогу**:
+`rate_limited` (HTTP 429), `site_down` (5xx, зокрема 520–530 Cloudflare), `blocked`
+(401/403/407/451), `timeout` (сайт не відповів вчасно), `unknown` (усе інше: відмова
+з'єднання, DNS, 404, збій відеохоста, помилка вжитку). Збій відеохоста ніколи не дає
+`site_down` — це завжди про сам сайт. `retryable: true` означає, що той самий запит має сенс
+повторити пізніше: причини `rate_limited`, `site_down`, `timeout` і коди `offline`,
+`stream_expired`, `download_busy`, `store_busy`. Сирий HTTP-код — лише в `message` під `--debug`.
 
 `message` — той самий текст, що без `--json`. Коди: `offline` (немає мережі), `provider`
 (сайт не відповів як слід), `no_stream` (серії чи потоку немає), `host_unsupported` (релізи
@@ -168,7 +178,27 @@ uaanime version [--json]     # або uaanime --version
 `quality_missing` (запитаної якості немає), `cancelled`, `usage` (неправильні аргументи),
 `internal`; для завантаження ще `already_saved`, `download_busy`, `disk_full`,
 `no_write_access`, `stream_encrypted`, `stream_unsupported`, `stream_expired`, а також
-`store_busy`, `no_player`, `player`, `saved_file_missing`.
+`store_busy`, `no_player`, `player`, `saved_file_missing`, `layout_conflict`.
+
+`version --json` дає `version` і `features` — список можливостей цієї збірки
+(`dry_run_range`, `layout_plex`, `error_reason`, `info`, `layout_auto`); скрипт перевіряє назву
+в списку, а не номер версії.
+
+`info <title-id> --json` — відомості зі сторінки тайтлу одним запитом. Усі ключі є завжди;
+невідоме — `""`, `0` або `[]`:
+
+```json
+{"id":"anitube:3733-korolvstvo-2-sezon","name":"Королівство (2 сезон)","original_name":"Kingdom 2nd Season",
+ "year":2013,"status":"completed","episodes_aired":39,"episodes_total":39,
+ "genres":["Бойовик","Війна","Історія","Сейнен"],"rating":8.7,"votes":39,
+ "other_seasons":[{"id":"anitube:2621-korolvstvo","name":"Королівство (1 сезон)"}],
+ "poster":"https://anitube.in.ua/uploads/mini/full-news-poster/…jpg"}
+```
+
+`status` — `completed`, коли вийшли всі серії, `ongoing`, коли не всі або загальна кількість
+невідома (сайт пише «з ХХ», тоді `episodes_total` — `0`), і `""`, коли сторінка серій не
+називає. `other_seasons` — пов'язані тайтли, які сайт показує на сторінці (сезони, фільми,
+спін-офи), без самого тайтлу.
 
 `download` зберігає одну серію у `download_dir` (або в `--dir`): без `--quality` береться
 найкраща доступна, у процесі друкується рядок прогресу. `Ctrl+C` перериває завантаження
@@ -210,6 +240,11 @@ uaanime version [--json]     # або uaanime --version
 
 `--layout plex` кладе серію в розкладку, яку розуміє сканер серіалів Plex (див.
 «Завантаження»); `--layout default` або без прапорця — звична тека тайтлу.
+`--layout auto` дивиться на диск: тайтл, який уже лежить у папці, отримує свою наявну
+розкладку, новий — plex. Якщо тайтл лежить у кількох теках або в обох розкладках, або в
+`<папка>/.uaanime/` стоїть прапорець `plex-migration-in-progress` (його ставить скрипт, що
+переносить теки), команда нічого не качає й нічого не пише: код виходу 1, помилка
+`layout_conflict`.
 
 Прапорці діють лише на цей запуск: пін, бібліотека й `config.json` не змінюються.
 
@@ -221,14 +256,19 @@ uaanime version [--json]     # або uaanime --version
 [{"id": "anitube:6108-psay", "name": "Псайрен", "folders": ["/…/Псайрен"],
   "episodes": [{"number": 6, "files": [{"path": "/…/Псайрен - 06 - Рідний Голос [Озв, 1080p].ts",
      "studio": "Рідний Голос", "kind": "voiceover", "height": 1080, "bytes": 393872408,
-     "modified": "2026-11-16T19:09:58Z", "known": true}]}]}]
+     "modified": "2026-11-16T19:09:58Z", "known": true}]}],
+  "layout": "default", "season": 0, "show_folder": ""}]
 ```
 
 `modified` — час зміни файла в UTC (RFC 3339). `known: false` — файл без службового файла
 серії: номер серії й якість узято з імені, `studio` і `kind` порожні. Теки, яких uaanime не
 створював (без службових файлів), не показуються; відсутня папка — порожній масив.
 Файли обох розкладок показуються разом; у `folders` plex-розкладки — тека сезону
-(`/…/Псайрен/Season 01`).
+(`/…/Псайрен/Season 01`). `layout` — `default` (тека тайтлу в корені), `plex`
+(`<Серіал>/Season NN`) або `mixed`, коли файли тайтлу лежать в обох розкладках; `season` —
+номер із теки `Season NN` (0 для типової розкладки), `show_folder` — тека серіалу (порожньо
+для типової). `kind: "multi"` (сайт не каже, озвучення це чи субтитри) і `studio: ""` (сайт
+не називає студії) — штатні значення, а не помилка.
 
 Дані живуть в одному каталозі (`~/Library/Application Support/uaanime` на macOS) —
 `export`/`import` переносять усе.
@@ -281,6 +321,9 @@ uaanime version [--json]     # або uaanime --version
 
 Поруч із серією лежать приховані службові файли: `.<ім'я файла>.json` біля кожної серії,
 `.uaanime-title.json` у папці тайтлу (у plex-розкладці — у теці сезону) і `.uaanime/locks/` у корені папки завантажень.
+`.uaanime-title.json` — це `provider`, `slug`, `name`, а після headless-завантаження ще
+`original_name` і `year` зі сторінки тайтлу (для зіставлення в Plex); у наявний файл ці два
+поля лише дописуються, коли їх там немає, решта ключів не змінюється.
 Не видаляйте їх — саме за ними застосунок упізнає збережену серію (студію, тип, якість)
 навіть після того, як сайт перейменує тайтл. Самі відеофайли — ваші: перейменовуйте,
 переносьте й видаляйте як завгодно, застосунок їх не чіпає.
