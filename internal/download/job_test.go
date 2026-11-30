@@ -941,3 +941,20 @@ func TestRunCancelWithStallTimeoutIsCancelled(t *testing.T) {
 	}
 	assertClean(t, filepath.Dir(r.p.Path))
 }
+
+// Тіло сегмента мовчить на кожній спробі: ретраї watchdog-а вичерпуються
+// раніше за StallTimeout, і це теж stalled (з повтором), а не «джерело
+// зламалось» з транспорту.
+func TestRunExhaustedIdleRetriesAreStalled(t *testing.T) {
+	quick(t, 50*time.Millisecond)
+	hls := downloadtest.NewHLS(t, downloadtest.HLSOptions{Host: "hung.test", Segments: 4})
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	hls.BlockSegment(1, release)
+	dir := t.TempDir()
+
+	p, err := run(t.Context(), fetcherFor(downloadtest.Transport(hls.Rewrites())), jobFor(dir, refFrieren, 1, 0, hls.URL()), nil)
+	if p.State != StateFailed || !errors.Is(err, errs.ErrStalled) || errors.Is(err, errs.ErrProvider) {
+		t.Fatalf("state=%v err=%v, очікував StateFailed і лише ErrStalled", p.State, err)
+	}
+}

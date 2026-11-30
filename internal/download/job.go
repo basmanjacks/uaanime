@@ -207,6 +207,13 @@ func run(ctx context.Context, f *httpx.Fetcher, j Job, report func(Progress)) (P
 		// застосунку, і «джерело зламалось» тут було б брехнею.
 		p.State = StateCancelled
 		p.Err = fmt.Errorf("серія %d: %w", j.Episode, errs.ErrCancelled)
+	case errors.Is(err, errStalled):
+		// Усі спроби вичерпав watchdog одного запиту (тіло мовчить по 60 с):
+		// це те саме зависання, лише помічене раніше за StallTimeout. Причина
+		// лишається текстом (для --debug), але не в ланцюжку: інакше
+		// «джерело зламалось» з транспорту перебило б клас і повтор.
+		p.State = StateFailed
+		p.Err = fmt.Errorf("серія %d: %w (%s)", j.Episode, errs.ErrStalled, err.Error())
 	default:
 		p.State = StateFailed
 		p.Err = err
