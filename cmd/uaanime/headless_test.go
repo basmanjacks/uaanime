@@ -504,3 +504,33 @@ func TestBuildVersionPrefersInjected(t *testing.T) {
 		t.Fatalf("buildVersion = %q", got)
 	}
 }
+
+// Причина сайту має доходити до JSON і на шляхах, якими ходить бот: крізь
+// рушій (resolve, PrimeSources, кеш серій), а не лише крізь пошук.
+func TestJSONErrorCatalogReasonBotPaths(t *testing.T) {
+	commands := [][]string{
+		{"episodes", syntheticTitleID, "--fresh", "--json"},
+		{"resolve", syntheticTitleID, "1", "--json"},
+		{"download", syntheticTitleID, "1", "--dir", "", "--json"},
+		{"download", syntheticTitleID, "1-3", "--dry-run", "--json"},
+		{"info", syntheticTitleID, "--json"},
+	}
+	for _, args := range commands {
+		t.Run(strings.Join(args[:min(3, len(args))], " "), func(t *testing.T) {
+			_, ft, _ := journeyEnv(t)
+			ft.failHost("anitube.in.ua", fault{status: 429, header: http.Header{"Retry-After": {"60"}}})
+			args = slices.Clone(args)
+			if i := slices.Index(args, "--dir"); i >= 0 {
+				args[i+1] = t.TempDir()
+			}
+
+			code, out, errOut := runCLI(t, args...)
+			mustExit(t, 1, code, out, errOut)
+			got := jsonErrorOf(t, out, errOut)
+			if got.Code != i18n.CodeProvider {
+				t.Fatalf("помилка %+v, очікував code=%q", got, i18n.CodeProvider)
+			}
+			mustJSONErrorDetails(t, got, "rate_limited", true, 60)
+		})
+	}
+}
