@@ -53,6 +53,7 @@ const (
 	CodeReleaseUnavailable = "release_unavailable"
 	CodeQualityMissing     = "quality_missing"
 	CodeCancelled          = "cancelled"
+	CodeLayoutConflict     = "layout_conflict"
 )
 
 type errorClass struct {
@@ -83,6 +84,7 @@ var errorClasses = []errorClass{
 	{errs.ErrDownloadBusy, "download_busy", MsgDownloadBusy, true},
 	{errs.ErrReleaseUnavailable, CodeReleaseUnavailable, MsgReleaseUnavailable, false},
 	{errs.ErrQualityMissing, CodeQualityMissing, MsgQualityMissing, false},
+	{errs.ErrLayoutConflict, CodeLayoutConflict, MsgLayoutConflict, false},
 	{errs.ErrProvider, CodeProvider, MsgSourceUnavailable, false},
 }
 

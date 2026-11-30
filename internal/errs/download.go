@@ -24,4 +24,7 @@ var (
 	ErrSavedFileMissing = errors.New("збереженого файла немає")
 	// ErrDownloadBusy — інший процес тримає lock цього тайтлу.
 	ErrDownloadBusy = errors.New("інше завантаження цього тайтлу триває")
+	// ErrLayoutConflict — --layout auto не може обрати розкладку: тайтл у кількох
+	// теках чи розкладках або бот переносить теки (прапорець міграції).
+	ErrLayoutConflict = errors.New("розкладку тайтлу на диску не визначено однозначно")
 )

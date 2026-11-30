@@ -16,19 +16,20 @@ import (
 
 // Layout — як серії розкладаються по папках. Типова — одна папка на тайтл
 // (FolderFor), plex — «<Серіал>/Season NN/<Серіал> - SNNEMM - …», яку
-// розуміє сканер серіалів Plex. Обирається лише прапорцем download: у
-// config.json нового налаштування немає.
+// розуміє сканер серіалів Plex. Auto визначає розкладку за вмістом диска.
+// Обирається лише прапорцем download: у config.json нового налаштування немає.
 type Layout string
 
 const (
 	LayoutDefault Layout = "default"
 	LayoutPlex    Layout = "plex"
+	LayoutAuto    Layout = "auto"
 )
 
-// ParseLayout приймає рівно ті значення, які друкує довідка.
+// ParseLayout розбирає значення прапорця розкладки.
 func ParseLayout(s string) (Layout, bool) {
 	switch Layout(s) {
-	case LayoutDefault, LayoutPlex:
+	case LayoutDefault, LayoutPlex, LayoutAuto:
 		return Layout(s), true
 	}
 	return "", false
@@ -36,10 +37,47 @@ func ParseLayout(s string) (Layout, bool) {
 
 // norm: порожній Layout (TUI, старі виклики) — типовий.
 func (l Layout) norm() Layout {
-	if l == LayoutPlex {
-		return LayoutPlex
+	if l == LayoutPlex || l == LayoutAuto {
+		return l
 	}
 	return LayoutDefault
+}
+
+// MigrationFlagPath — шлях до прапорця перенесення тек, який ставить бот.
+func MigrationFlagPath(dir string) string {
+	return filepath.Join(dir, serviceDirName, "plex-migration-in-progress")
+}
+
+// FolderLayout визначає розкладку за глибиною теки відносно кореня.
+func FolderLayout(dir, folder string) Layout {
+	if filepath.Dir(folder) == filepath.Clean(dir) {
+		return LayoutDefault
+	}
+	return LayoutPlex
+}
+
+// AutoLayout визначає розкладку тайтлу за marker-ами й індексом файлів,
+// нічого не записуючи на диск. Для нового тайтлу обирає Plex.
+func AutoLayout(dir string, ref provider.TitleRef) (Layout, error) {
+	flag := MigrationFlagPath(dir)
+	if _, err := os.Lstat(flag); err == nil {
+		return "", fmt.Errorf("%s: триває перенесення тек Plex: %w", flag, errs.ErrLayoutConflict)
+	}
+	folders := append(foldersByMarker(dir, ref), seasonFoldersByMarker(dir, ref)...)
+	if len(folders) > 1 {
+		return "", fmt.Errorf("%s: кілька тек із marker-ом: %w", RefKey(ref), errs.ErrLayoutConflict)
+	}
+	folders = append(folders, Index(dir)[RefKey(ref)].Folders...)
+	if len(folders) == 0 {
+		return LayoutPlex, nil
+	}
+	layout := FolderLayout(dir, folders[0])
+	for _, folder := range folders[1:] {
+		if FolderLayout(dir, folder) != layout {
+			return "", fmt.Errorf("%s: файли в різних розкладках: %w", RefKey(ref), errs.ErrLayoutConflict)
+		}
+	}
+	return layout, nil
 }
 
 const (
@@ -126,8 +164,8 @@ func PlexFolderFor(dir string, ref provider.TitleRef, show string, season int) (
 	}
 	defer func() { _ = lock.Close() }()
 
-	if folder, ok := seasonFolderByMarker(dir, ref); ok {
-		return folder, nil
+	if folders := seasonFoldersByMarker(dir, ref); len(folders) > 0 {
+		return folders[0], nil
 	}
 	if show == "" {
 		show, _ = SplitSeason(ref.Name)
@@ -150,14 +188,14 @@ func PlexFolderFor(dir string, ref provider.TitleRef, show string, season int) (
 	return "", fmt.Errorf("%s/%s: не вдалося виділити папку: %w", base, seasonName, errs.ErrProvider)
 }
 
-// seasonFolderByMarker — як folderByMarker, але на другому рівні: лише теки
-// сезонів усередині тек верхнього рівня. Тека тайтлу типової розкладки сюди
-// не потрапляє: збережене раніше в типовій розкладці не переноситься.
-func seasonFolderByMarker(dir string, ref provider.TitleRef) (string, bool) {
+// seasonFoldersByMarker шукає всі теки сезонів тайтлу за marker-ом,
+// в алфавітному порядку тек серіалів і сезонів.
+func seasonFoldersByMarker(dir string, ref provider.TitleRef) []string {
 	tops, err := os.ReadDir(dir)
 	if err != nil {
-		return "", false
+		return nil
 	}
+	var folders []string
 	for _, top := range tops {
 		if !top.IsDir() || strings.HasPrefix(top.Name(), ".") {
 			continue
@@ -173,11 +211,11 @@ func seasonFolderByMarker(dir string, ref provider.TitleRef) (string, bool) {
 			}
 			folder := filepath.Join(showDir, e.Name())
 			if m, ok := ReadMarker(folder); ok && m.Provider == ref.Provider && m.Slug == ref.Slug {
-				return folder, true
+				folders = append(folders, folder)
 			}
 		}
 	}
-	return "", false
+	return folders
 }
 
 // showFolderUsable — чи можна класти теку сезону в цю теку серіалу. Нова або

@@ -51,9 +51,17 @@ type Sidecar struct {
 
 // Marker — належність папки тайтлу.
 type Marker struct {
-	Provider string `json:"provider"`
-	Slug     string `json:"slug"`
-	Name     string `json:"name,omitempty"`
+	Provider     string `json:"provider"`
+	Slug         string `json:"slug"`
+	Name         string `json:"name,omitempty"`
+	OriginalName string `json:"original_name,omitempty"`
+	Year         int    `json:"year,omitempty"`
+}
+
+// TitleMeta — додаткові відомості про тайтл для marker-а.
+type TitleMeta struct {
+	OriginalName string
+	Year         int
 }
 
 // SavedFile — один збережений варіант серії на диску.
@@ -120,18 +128,79 @@ func WriteMarker(folder string, m Marker) error {
 	return store.WriteAtomic(filepath.Join(folder, markerName), m)
 }
 
+// AmendMarker заповнює відсутні метадані в наявному marker-і, зберігаючи ключі бота.
+func AmendMarker(folder string, meta TitleMeta) error {
+	if meta == (TitleMeta{}) {
+		return nil
+	}
+	path := filepath.Join(folder, markerName)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("%s: читання marker-а: %w", path, err)
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil || fields == nil {
+		return nil
+	}
+	changed := false
+	if name := fields["original_name"]; meta.OriginalName != "" && (name == nil || string(name) == `""`) {
+		fields["original_name"], _ = json.Marshal(meta.OriginalName)
+		changed = true
+	}
+	if year := fields["year"]; meta.Year > 0 && (year == nil || string(year) == "0" || string(year) == "-0") {
+		fields["year"], _ = json.Marshal(meta.Year)
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return store.WriteAtomic(path, fields)
+}
+
 // ReadMarker повертає false і на відсутній, і на битий marker: обидва випадки
 // означають «папка нічия», і поводитися з ними треба однаково.
 func ReadMarker(folder string) (Marker, bool) {
-	var m Marker
+	// Нетипові значення додаткових полів не скасовують належність папки.
+	var marker struct {
+		Marker
+		OriginalName json.RawMessage `json:"original_name"`
+		Year         json.RawMessage `json:"year"`
+	}
 	data, err := os.ReadFile(filepath.Join(folder, markerName))
-	if err != nil || json.Unmarshal(data, &m) != nil {
+	if err != nil || json.Unmarshal(data, &marker) != nil {
 		return Marker{}, false
 	}
+	m := marker.Marker
 	if m.Provider == "" || m.Slug == "" {
 		return Marker{}, false
 	}
+	_ = json.Unmarshal(marker.OriginalName, &m.OriginalName)
+	_ = json.Unmarshal(marker.Year, &m.Year)
 	return m, true
+}
+
+// MarkerMeta бере перше заповнене значення кожного поля з marker-ів тайтлу.
+func MarkerMeta(dir string, ref provider.TitleRef) TitleMeta {
+	var meta TitleMeta
+	for _, folder := range append(foldersByMarker(dir, ref), seasonFoldersByMarker(dir, ref)...) {
+		m, ok := ReadMarker(folder)
+		if !ok || m.Provider != ref.Provider || m.Slug != ref.Slug {
+			continue
+		}
+		if meta.OriginalName == "" {
+			meta.OriginalName = m.OriginalName
+		}
+		if meta.Year == 0 {
+			meta.Year = m.Year
+		}
+		if meta.OriginalName != "" && meta.Year != 0 {
+			break
+		}
+	}
+	return meta
 }
 
 func readSidecar(mediaPath string) (Sidecar, bool) {
@@ -341,8 +410,8 @@ func FolderFor(dir string, ref provider.TitleRef, name string) (string, error) {
 	}
 	defer func() { _ = lock.Close() }()
 
-	if folder, ok := folderByMarker(dir, ref); ok {
-		return folder, nil
+	if folders := foldersByMarker(dir, ref); len(folders) > 0 {
+		return folders[0], nil
 	}
 	if name == "" {
 		name = ref.Name
@@ -379,24 +448,24 @@ func lockFolders(dir string) (io.Closer, error) {
 	}
 }
 
-// folderByMarker шукає вже закріплену папку. Перша за алфавітом виграє: якщо
-// аварія лишила дві папки з одним marker-ом, вибір має бути однаковим у всіх
-// процесів, а не «як ReadDir поверне».
-func folderByMarker(dir string, ref provider.TitleRef) (string, bool) {
+// foldersByMarker шукає всі теки тайтлу верхнього рівня за marker-ом,
+// в алфавітному порядку для стабільного вибору теки.
+func foldersByMarker(dir string, ref provider.TitleRef) []string {
 	ents, err := os.ReadDir(dir)
 	if err != nil {
-		return "", false
+		return nil
 	}
+	var folders []string
 	for _, e := range ents {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
 		folder := filepath.Join(dir, e.Name())
 		if m, ok := ReadMarker(folder); ok && m.Provider == ref.Provider && m.Slug == ref.Slug {
-			return folder, true
+			folders = append(folders, folder)
 		}
 	}
-	return "", false
+	return folders
 }
 
 // claimFolder: ok == false означає «зайнято іншим тайтлом, спробуй наступне

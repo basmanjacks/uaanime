@@ -101,6 +101,7 @@ type Job struct {
 	Dir     string
 	// Layout — розкладка папок; порожня — типова (так ставить TUI).
 	Layout  Layout
+	Meta    TitleMeta
 	Resolve ResolveFunc
 }
 
@@ -234,6 +235,14 @@ func download(ctx context.Context, f *httpx.Fetcher, j Job, p *Progress, report 
 	}
 	defer func() { _ = lock.Close() }()
 
+	layout := j.Layout.norm()
+	if layout == LayoutAuto {
+		layout, err = AutoLayout(j.Dir, j.Ref)
+		if err != nil {
+			return err
+		}
+	}
+
 	name := tgt.Name
 	if name == "" {
 		name = j.Ref.Name
@@ -247,7 +256,7 @@ func download(ctx context.Context, f *httpx.Fetcher, j Job, p *Progress, report 
 		Ext:     plan.Ext,
 	}
 	var folder string
-	if j.Layout.norm() == LayoutPlex {
+	if layout == LayoutPlex {
 		parts.Title, parts.Season = SplitSeason(name)
 		folder, err = PlexFolderFor(j.Dir, j.Ref, parts.Title, parts.Season)
 	} else {
@@ -256,6 +265,8 @@ func download(ctx context.Context, f *httpx.Fetcher, j Job, p *Progress, report 
 	if err != nil {
 		return err
 	}
+	// Метадані необов'язкові, тому відмова їх записати не зупиняє завантаження.
+	_ = AmendMarker(folder, j.Meta)
 	final := Path(j.Dir, folder, parts)
 	p.Path = final
 	sc := Sidecar{
@@ -272,7 +283,7 @@ func download(ctx context.Context, f *httpx.Fetcher, j Job, p *Progress, report 
 	// Лише своя розкладка: збережене раніше в іншій не переноситься, і новий
 	// файл просто лягає на нове місце.
 	for _, existing := range Saved(j.Dir, j.Ref)[j.Episode] {
-		if existing.Layout != j.Layout.norm() {
+		if existing.Layout != layout {
 			continue
 		}
 		// Студія — за provider.StudioKey: файл, записаний з іншим написанням
