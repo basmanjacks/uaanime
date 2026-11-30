@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/basmanjacks/uaanime/internal/download"
+	"github.com/basmanjacks/uaanime/internal/errs"
 	"github.com/basmanjacks/uaanime/internal/httpx"
 	"github.com/basmanjacks/uaanime/internal/i18n"
 	"github.com/basmanjacks/uaanime/internal/playback"
@@ -21,8 +23,9 @@ import (
 	"github.com/basmanjacks/uaanime/internal/store"
 )
 
-// downloadResult — єдиний об'єкт, який команда друкує під --json: що
-// збережено (те саме, що пишеться в sidecar) і скільки це зайняло.
+// downloadResult — що команда друкує під --json про збережену серію (одна
+// серія — один об'єкт, діапазон — компактний рядок на серію): що збережено
+// (те саме, що пишеться в sidecar) і скільки це зайняло.
 type downloadResult struct {
 	Path    string  `json:"path"`
 	Bytes   int64   `json:"bytes"`
@@ -43,25 +46,74 @@ const planTimeout = 60 * time.Second
 // без назви завантаження все одно піде, лише папка буде зі слагом.
 const nameTimeout = 20 * time.Second
 
-// cmdDownload зберігає серію на диск. Власний контекст із сигналами, а не
-// 60-секундний ctx команд: гігабайтна серія качається довше за будь-який
-// розумний тайм-аут, і єдина причина припинити — Ctrl+C.
-func (a *app) cmdDownload(id string, ep int, opt options) int {
+// downloadStallTimeout — типовий --stall-timeout headless download: стільки
+// завдання може не отримати жодного байта, перш ніж упасти зі stalled.
+const downloadStallTimeout = 10 * time.Minute
+
+// errDownloadCancelled — Ctrl+C, SIGTERM або завдання, що зникло зі знімка.
+// Друкується рівно як колишній a.fail(CodeCancelled, MsgDownloadCancelled).
+var errDownloadCancelled = &commandError{code: i18n.CodeCancelled, text: i18n.MsgDownloadCancelled, err: errs.ErrCancelled}
+
+// downloadSession — те, що download готує один раз на команду: папку, назву й
+// метадані тайтлу, рушій, Fetcher і одну чергу на всі серії діапазону.
+type downloadSession struct {
+	// ctx — сигнальний контекст команди: єдина причина зупинитися — Ctrl+C.
+	ctx      context.Context
+	ref      provider.TitleRef
+	dir      string
+	meta     download.TitleMeta
+	eng      *playback.Engine
+	f        *httpx.Fetcher
+	mgr      *download.Manager
+	opt      options
+	stall    time.Duration
+	progress *progressReporter
+}
+
+// cmdDownload зберігає серію (або діапазон first..last) на диск. Власний
+// контекст із сигналами, а не 60-секундний ctx команд: гігабайтна серія
+// качається довше за будь-який розумний тайм-аут, і єдина причина припинити —
+// Ctrl+C.
+func (a *app) cmdDownload(id string, first, last int, isRange bool, opt options) int {
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	s, code := a.newDownloadSession(sigCtx, id, isRange, opt)
+	if s == nil {
+		return code
+	}
+	defer s.mgr.Close()
+	if isRange {
+		return a.downloadRange(s, first, last)
+	}
+	res, err := a.downloadEpisode(s, first)
+	if err != nil {
+		a.printCommandError(err)
+		return 1
+	}
+	if a.json {
+		return printJSON(res)
+	}
+	outf(i18n.MsgDownloadDone+"\n", res.Path)
+	return 0
+}
+
+// newDownloadSession — пролог команди. nil означає, що помилку вже надруковано
+// і code — код виходу. Перевірка --layout auto стоїть раніше за будь-яку
+// мережу; діапазон ще й читає сторінку тайтлу один раз на всі серії.
+func (a *app) newDownloadSession(sigCtx context.Context, id string, isRange bool, opt options) (*downloadSession, int) {
 	ref, ok := a.refFromID(id)
 	if !ok {
-		return 2
+		return nil, 2
 	}
 	dir, ok := downloadTargetDir(opt.dir, a.cfg.DownloadDir)
 	if !ok {
-		return usageError(a.json)
+		return nil, usageError(a.json)
 	}
 	if opt.layout == download.LayoutAuto {
 		if _, err := download.AutoLayout(dir, ref); err != nil {
 			a.printCommandError(err)
-			return 1
+			return nil, 1
 		}
 	}
 	// Назва потрібна до зняття підказок, а Info доповнює marker тим самим запитом.
@@ -94,21 +146,56 @@ func (a *app) cmdDownload(id string, ep int, opt options) int {
 	cancelName()
 
 	eng := a.engineWithoutPlayer()
+	if isRange {
+		// Одна сторінка тайтлу на весь діапазон, як у --dry-run. Після
+		// sourcesTTL довгий діапазон просто перечитає її для наступної серії.
+		primeCtx, cancelPrime := context.WithTimeout(sigCtx, planTimeout)
+		err := eng.PrimeSources(primeCtx, ref)
+		cancelPrime()
+		if err != nil {
+			a.printCommandError(err)
+			return nil, 1
+		}
+	}
+	stall := downloadStallTimeout
+	if opt.stallSet {
+		stall = opt.stallTimeout
+	}
+	f := download.NewFetcher(a.rt)
+	return &downloadSession{
+		ctx:      sigCtx,
+		ref:      ref,
+		dir:      dir,
+		meta:     meta,
+		eng:      eng,
+		f:        f,
+		mgr:      download.NewManager(f),
+		opt:      opt,
+		stall:    stall,
+		progress: newProgressReporter(opt.progress),
+	}, 0
+}
+
+// downloadEpisode — одна серія від вибору релізу до файла на диску. Нічого не
+// друкує, крім прогресу: результат чи помилку показує викликач. Підказки
+// знімаються з Lib тут, послідовно (правило 10), а потоки резолвляться перед
+// самим завданням цієї серії — URL потоків не кешуються (правило 5).
+func (a *app) downloadEpisode(s *downloadSession, ep int) (downloadResult, error) {
+	eng, ref := s.eng, s.ref
 	hints := eng.ResolveHints(ref, ep)
 	// NoLocal: завантажувач іде по потоки навіть тоді, коли серія вже лежить
 	// на диску — інакше після збереженого 720p не можна було б узяти 1080p.
 	hints.NoLocal = true
 	// --studio/--kind звужують вибір; без них — чинний Pick. Фільтр лишається
 	// й для резолюції в черзі: мертвий запитаний реліз — release_unavailable.
-	hints.Filter = opt.release
+	hints.Filter = s.opt.release
 	// Автоматичний вибір завершується до черги. Далі свіжі потоки шукаються
 	// лише для цієї пари, незалежно від змін переваг і працездатності хостів.
-	selectCtx, cancelSelect := context.WithTimeout(sigCtx, planTimeout)
+	selectCtx, cancelSelect := context.WithTimeout(s.ctx, planTimeout)
 	selected, err := eng.ResolveWith(selectCtx, ref, ep, hints, nil)
 	cancelSelect()
 	if err != nil {
-		a.printCommandError(err)
-		return 1
+		return downloadResult{}, err
 	}
 	hints.Release = provider.Release{Studio: selected.Source.Studio, Kind: selected.Source.Kind}
 	resolve := func(ctx context.Context) (download.Target, error) {
@@ -125,30 +212,79 @@ func (a *app) cmdDownload(id string, ep int, opt options) int {
 		}, nil
 	}
 
-	f := download.NewFetcher(a.rt)
-	if opt.quality > 0 {
-		if code, ok := a.checkQuality(sigCtx, f, resolve, opt.quality); !ok {
-			return code
+	if s.opt.quality > 0 {
+		if err := checkQuality(s.ctx, s.f, resolve, s.opt.quality); err != nil {
+			return downloadResult{}, err
 		}
 	}
 
-	mgr := download.NewManager(f)
-	defer mgr.Close()
-	jobID, err := mgr.Enqueue(download.Job{
-		Ref:     ref,
-		Episode: ep,
-		Release: hints.Release,
-		Height:  opt.quality,
-		Dir:     dir,
-		Layout:  opt.layout,
-		Meta:    meta,
-		Resolve: resolve,
+	jobID, err := s.mgr.Enqueue(download.Job{
+		Ref:          ref,
+		Episode:      ep,
+		Release:      hints.Release,
+		Height:       s.opt.quality,
+		Dir:          s.dir,
+		Layout:       s.opt.layout,
+		Meta:         s.meta,
+		Resolve:      resolve,
+		StallTimeout: s.stall,
 	})
 	if err != nil {
-		a.printCommandError(err)
+		return downloadResult{}, err
+	}
+	return a.watchDownload(s.ctx, s.mgr, jobID, s.progress)
+}
+
+// rangeFailure — рядок серії діапазону, що не вдалася (--json).
+type rangeFailure struct {
+	ID      string        `json:"id"`
+	Episode int           `json:"episode"`
+	Error   jsonErrorBody `json:"error"`
+}
+
+// downloadRange качає серії first..last по черзі, друкуючи кожну одразу по
+// завершенні. Без --keep-going зупиняється на першій невдалій; Ctrl+C
+// зупиняє завжди. Код 0 — лише коли вдалися всі.
+func (a *app) downloadRange(s *downloadSession, first, last int) int {
+	code := 0
+	for ep := first; ep <= last; ep++ {
+		res, err := a.downloadEpisode(s, ep)
+		if err == nil {
+			if a.json {
+				code = max(code, printJSONLine(res))
+			} else {
+				outf(i18n.MsgDownloadDone+"\n", res.Path)
+			}
+			continue
+		}
+		code = 1
+		cancelled := s.ctx.Err() != nil
+		if cancelled {
+			// Хоч би на якому кроці серію перервав сигнал — це скасування.
+			err = errDownloadCancelled
+		}
+		body := errorBody(err, a.debug)
+		if a.json {
+			printJSONLine(rangeFailure{ID: titleID(s.ref), Episode: ep, Error: body})
+		} else {
+			errf(i18n.MsgDownloadEpisodeFailed+"\n", ep, body.Message)
+		}
+		if cancelled || !s.opt.keepGoing {
+			break
+		}
+	}
+	return code
+}
+
+// printJSONLine — один компактний JSON-рядок на stdout (рядок діапазону).
+func printJSONLine(v any) int {
+	enc := json.NewEncoder(stdout)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		errln(i18n.ErrorText(err))
 		return 1
 	}
-	return a.watchDownload(sigCtx, mgr, jobID, opt.json)
+	return 0
 }
 
 // dryRunQuality — один рядок відповіді `download --dry-run`.
@@ -176,8 +312,9 @@ type dryRunResult struct {
 // тайтлу питається один раз (PrimeSources); паралельно йдуть лише плеєри.
 const dryRunWorkers = 4
 
-// maxDryRunSpan — найбільший діапазон серій одного запуску.
-const maxDryRunSpan = 200
+// maxRangeSpan — найбільший діапазон серій одного запуску (download і
+// download --dry-run).
+const maxRangeSpan = 200
 
 // cmdDownloadDryRun — `download <id> N|N-M --dry-run`: той самий вибір релізу
 // і план (усі хости релізу), що й справжнє завантаження, але нічого не пише,
@@ -296,36 +433,38 @@ func dryRunEpisode(ctx context.Context, eng *playback.Engine, f *httpx.Fetcher, 
 // немає: інакше Plan.Pick мовчки віддав би найближчу, і людина отримала б
 // 1080p замість проханих 4320p, навіть не дізнавшись про підміну.
 // Резолюція тут не змарнована: job стартує з того самого мемо джерел.
-func (a *app) checkQuality(ctx context.Context, f *httpx.Fetcher, resolve download.ResolveFunc, height int) (int, bool) {
+func checkQuality(ctx context.Context, f *httpx.Fetcher, resolve download.ResolveFunc, height int) error {
 	planCtx, cancel := context.WithTimeout(ctx, planTimeout)
 	defer cancel()
 	target, err := resolve(planCtx)
 	if err != nil {
-		a.printCommandError(err)
-		return 1, false
+		return err
 	}
 	plan, err := download.BuildBestPlan(planCtx, f, target.Groups(), height)
 	if err != nil {
-		a.printCommandError(err)
-		return 1, false
+		return err
 	}
 	heights := plan.Heights()
 	if slices.Contains(heights, height) {
-		return 0, true
+		return nil
 	}
 	labels := make([]string, 0, len(heights))
 	for _, h := range heights {
 		labels = append(labels, i18n.QualityLabel(h))
 	}
-	a.fail(i18n.CodeQualityMissing, fmt.Sprintf(i18n.MsgDownloadQualityMissing, height, strings.Join(labels, ", ")))
-	return 1, false
+	return &commandError{
+		code: i18n.CodeQualityMissing,
+		text: fmt.Sprintf(i18n.MsgDownloadQualityMissing, height, strings.Join(labels, ", ")),
+		err:  errs.ErrQualityMissing,
+	}
 }
 
-// watchDownload веде завдання до термінального стану. Стан читається зі
+// watchDownload веде завдання до термінального стану і повертає результат
+// або помилку, нічого не друкуючи, крім прогресу. Стан читається зі
 // Snapshot, а канал подій лише будить: так загублений сигнал (ємність 1)
 // нічого не ламає, а тикер однаково перемальовує рядок прогресу.
-func (a *app) watchDownload(ctx context.Context, mgr *download.Manager, jobID int64, jsonOut bool) int {
-	pr := newProgressPrinter(jsonOut)
+func (a *app) watchDownload(ctx context.Context, mgr *download.Manager, jobID int64, progress *progressReporter) (downloadResult, error) {
+	pr := newProgressPrinter(a.json)
 	events := mgr.Events()
 	tick := time.NewTicker(redrawEvery)
 	defer tick.Stop()
@@ -338,34 +477,28 @@ func (a *app) watchDownload(ctx context.Context, mgr *download.Manager, jobID in
 			// Завдання зникло зі знімка — такого не буває без Forget, якого
 			// в CLI немає, але мовчки крутитися вічно гірше за чесний вихід.
 			pr.clear()
-			a.fail(i18n.CodeCancelled, i18n.MsgDownloadCancelled)
-			return 1
+			return downloadResult{}, errDownloadCancelled
 		case p.State == download.StateDone:
 			pr.clear()
-			if jsonOut {
-				return printJSON(downloadResult{
-					Path:    p.Path,
-					Bytes:   p.Bytes,
-					Height:  p.Height,
-					Seconds: roundSeconds(time.Since(started)),
-					ID:      titleID(p.Ref),
-					Episode: p.Episode,
-					Studio:  p.Release.Studio,
-					Kind:    p.Release.Kind,
-				})
-			}
-			outf(i18n.MsgDownloadDone+"\n", p.Path)
-			return 0
+			return downloadResult{
+				Path:    p.Path,
+				Bytes:   p.Bytes,
+				Height:  p.Height,
+				Seconds: roundSeconds(time.Since(started)),
+				ID:      titleID(p.Ref),
+				Episode: p.Episode,
+				Studio:  p.Release.Studio,
+				Kind:    p.Release.Kind,
+			}, nil
 		case p.State == download.StateCancelled:
 			pr.clear()
-			a.fail(i18n.CodeCancelled, i18n.MsgDownloadCancelled)
-			return 1
+			return downloadResult{}, errDownloadCancelled
 		case p.State == download.StateFailed:
 			pr.clear()
-			a.printCommandError(p.Err)
-			return 1
+			return downloadResult{}, p.Err
 		}
 		pr.print(p)
+		progress.emit(p)
 
 		select {
 		case <-events:
@@ -375,8 +508,7 @@ func (a *app) watchDownload(ctx context.Context, mgr *download.Manager, jobID in
 			// після Ctrl+C на диску не лишається ані огризка, ані плейсхолдера.
 			pr.clear()
 			mgr.Close()
-			a.fail(i18n.CodeCancelled, i18n.MsgDownloadCancelled)
-			return 1
+			return downloadResult{}, errDownloadCancelled
 		}
 	}
 }
@@ -418,8 +550,8 @@ const (
 
 // progressPrinter друкує прогрес одним рядком. У терміналі рядок
 // переписується через \r; у пайпі — дописується новий раз на п'ять секунд,
-// бо \r у файлі перетворює лог на кашу. Під --json мовчить зовсім: на stdout
-// має бути рівно один об'єкт.
+// бо \r у файлі перетворює лог на кашу. Під --json мовчить зовсім: stdout
+// належить JSON-результатам (об'єкт серії або рядки діапазону).
 type progressPrinter struct {
 	quiet bool
 	tty   bool
@@ -464,6 +596,68 @@ func (p *progressPrinter) clear() {
 	}
 	outf("\r%s\r", strings.Repeat(" ", p.width))
 	p.width = 0
+}
+
+// progressEvery — найчастіший крок рядків --progress: і в одній серії, і на
+// весь діапазон разом.
+const progressEvery = 5 * time.Second
+
+// progressThrottle пропускає першу подію одразу, а далі — не частіше за every.
+// Годинник підставний, щоб тест не спав п'ять секунд.
+type progressThrottle struct {
+	every time.Duration
+	now   func() time.Time
+	last  time.Time
+}
+
+func (t *progressThrottle) allow() bool {
+	now := t.now()
+	if !t.last.IsZero() && now.Sub(t.last) < t.every {
+		return false
+	}
+	t.last = now
+	return true
+}
+
+// progressJSON — рядок --progress на stderr. Усі чотири ключі є завжди:
+// total 0 — розмір невідомий, eta 0 — час невідомий (секунди, округлені).
+type progressJSON struct {
+	Progress struct {
+		Episode int   `json:"episode"`
+		Bytes   int64 `json:"bytes"`
+		Total   int64 `json:"total"`
+		ETA     int64 `json:"eta"`
+	} `json:"progress"`
+}
+
+// progressReporter — --progress: компактні JSON-рядки на stderr для знімків
+// Running. nil — прапорця немає, emit нічого не робить. Пише лише з циклу
+// watchDownload, тож синхронізація не потрібна.
+type progressReporter struct {
+	throttle progressThrottle
+}
+
+func newProgressReporter(on bool) *progressReporter {
+	if !on {
+		return nil
+	}
+	return &progressReporter{throttle: progressThrottle{every: progressEvery, now: time.Now}}
+}
+
+func (r *progressReporter) emit(p download.Progress) {
+	if r == nil || p.State != download.StateRunning || !r.throttle.allow() {
+		return
+	}
+	var line progressJSON
+	line.Progress.Episode = p.Episode
+	line.Progress.Bytes = p.Bytes
+	line.Progress.Total = max(p.Total, 0)
+	if p.ETA > 0 {
+		line.Progress.ETA = int64(math.Round(p.ETA.Seconds()))
+	}
+	enc := json.NewEncoder(stderr)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(line)
 }
 
 func progressLine(p download.Progress) string {

@@ -4,15 +4,19 @@ import "fmt"
 
 // Рядки завантаження серій на диск. CLI — Msg*, TUI — TuiDl*/TuiSetDl*.
 const (
-	MsgDiskFull               = "недостатньо місця на диску для цієї серії"
-	MsgNoWriteAccess          = "немає доступу на запис у папку завантажень"
-	MsgDownloadCancelled      = "Завантаження скасовано"
-	MsgStreamEncrypted        = "цей потік зашифровано — зберегти його не можна, але можна дивитись онлайн"
-	MsgStreamUnsupported      = "формат цього потоку не підтримується для збереження"
-	MsgStreamExpired          = "посилання на відео застаріло — спробуй ще раз"
-	MsgAlreadySaved           = "ця серія вже збережена в цій якості"
-	MsgSavedFileMissing       = "збереженого файла вже немає — онови список завантажень"
-	MsgDownloadBusy           = "інше завантаження цього тайтлу триває"
+	MsgDiskFull          = "недостатньо місця на диску для цієї серії"
+	MsgNoWriteAccess     = "немає доступу на запис у папку завантажень"
+	MsgDownloadCancelled = "Завантаження скасовано"
+	MsgStreamEncrypted   = "цей потік зашифровано — зберегти його не можна, але можна дивитись онлайн"
+	MsgStreamUnsupported = "формат цього потоку не підтримується для збереження"
+	MsgStreamExpired     = "посилання на відео застаріло — спробуй ще раз"
+	MsgAlreadySaved      = "ця серія вже збережена в цій якості"
+	MsgSavedFileMissing  = "збереженого файла вже немає — онови список завантажень"
+	MsgDownloadBusy      = "інше завантаження цього тайтлу триває"
+	// MsgDownloadStalled — завантаження надто довго не отримувало жодного байта.
+	MsgDownloadStalled = "завантаження зависло: дані надто довго не надходили — спробуй ще раз"
+	// MsgDownloadEpisodeFailed — серія діапазону `download N-M`, що не вдалася.
+	MsgDownloadEpisodeFailed  = "Серія %d не завантажилась: %s"
 	MsgDownloadProgress       = "Серія %d · %s · %d%% · %s / %s · %s/с · залишилось %s"
 	MsgDownloadDone           = "Збережено: %s"
 	MsgDownloadDirLine        = "завантаження: %s (вільно %s)"

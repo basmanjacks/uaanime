@@ -113,6 +113,7 @@ func TestErrorCode(t *testing.T) {
 		{errs.ErrReleaseUnavailable, CodeReleaseUnavailable},
 		{errs.ErrQualityMissing, CodeQualityMissing},
 		{errs.ErrCancelled, CodeCancelled},
+		{errs.ErrStalled, CodeStalled},
 		{errs.ErrAlreadySaved, "already_saved"},
 		{errs.ErrStoreBusy, "store_busy"},
 		{errs.ErrPlayerStart, "player"},

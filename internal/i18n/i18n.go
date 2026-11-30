@@ -12,7 +12,8 @@ const (
   uaanime episodes <title-id> [--fresh] [--json]
   uaanime resolve <title-id> <серія> [--studio назва] [--kind тип] [--json]
   uaanime play <title-id> <серія> [--dry-run]
-  uaanime download <title-id> <серія> [--studio назва] [--kind тип] [--quality 1080] [--dir шлях] [--layout plex|auto] [--json]
+  uaanime download <title-id> <серія|N-M> [--studio назва] [--kind тип] [--quality 1080] [--dir шлях] [--layout plex|auto]
+                   [--keep-going] [--stall-timeout 10m] [--progress] [--json]
   uaanime download <title-id> <серія|N-M> --dry-run [--studio назва] [--kind тип] [--json]
   uaanime downloads [--dir шлях] [--json]  # що вже збережено на диску
   uaanime doctor [--json]
@@ -21,6 +22,9 @@ const (
   uaanime version [--json]             # або --version
   --kind dub|voiceover|sub|voiced      # voiced — будь-яке озвучення, без субтитрів
   --layout default|plex|auto           # plex — <Назва>/Season NN/<Назва> - S01E05 - …
+  --keep-going                         # діапазон: не зупинятися на серії, що не вдалася
+  --stall-timeout 10m                  # помилка stalled, якщо стільки не прийшло жодного байта; 0 — вимкнути
+  --progress                           # download: JSON-рядки прогресу на stderr
   --debug                              # технічні подробиці помилок
   --json                               # помилки — одним JSON-рядком на stderr`
 	MsgBadEpisode     = "номер серії має бути додатним числом, отримано: %s"

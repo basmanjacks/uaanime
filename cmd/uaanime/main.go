@@ -82,7 +82,24 @@ func failErr(jsonOut, debug bool, err error) {
 	writeError(jsonOut, errorBody(err, debug))
 }
 
+// commandError — помилка команди з кодом і текстом, які ставить сам CLI
+// (немає якості, скасування), але яку треба повернути значенням: діапазон
+// download друкує її рядком серії, а не одразу на stderr. errorBody віддає її
+// рівно так, як fail: причина невідома, без повтору і без --debug-хвоста.
+// err — сентинел для errors.Is (може бути nil).
+type commandError struct {
+	code, text string
+	err        error
+}
+
+func (e *commandError) Error() string { return e.text }
+func (e *commandError) Unwrap() error { return e.err }
+
 func errorBody(err error, debug bool) jsonErrorBody {
+	var ce *commandError
+	if errors.As(err, &ce) {
+		return jsonErrorBody{Code: ce.code, Message: ce.text, Reason: string(errs.ReasonUnknown)}
+	}
 	reason, delay := errs.ReasonOf(err)
 	body := jsonErrorBody{
 		Code:      i18n.ErrorCode(err),
@@ -244,6 +261,14 @@ type options struct {
 	release playback.ReleaseFilter
 	// layout — розкладка папок для download (--layout); порожня — типова.
 	layout download.Layout
+	// keepGoing — діапазон download не зупиняється на серії, що не вдалася.
+	keepGoing bool
+	// progress — download пише JSON-рядки прогресу на stderr.
+	progress bool
+	// stallTimeout — --stall-timeout для download; без прапорця (stallSet
+	// false) діє downloadStallTimeout, явний 0 — вимкнено.
+	stallTimeout time.Duration
+	stallSet     bool
 }
 
 // command — одна headless-команда. args завжди починається з імені команди,
@@ -300,18 +325,27 @@ var commands = map[string]command{
 	// в каталог даних, тож lease письменника їй не потрібен і вона працює
 	// паралельно з відкритим TUI.
 	"download": {readOnly: true, minArgs: 3, maxArgs: 3, run: func(a *app, _ context.Context, args []string, opt options) int {
+		isRange := strings.Contains(args[2], "-")
 		if opt.dryRun {
 			first, last, ok := parseEpisodeRange(args[2], opt.json)
 			if !ok {
 				return 2
 			}
-			return a.cmdDownloadDryRun(args[1], first, last, strings.Contains(args[2], "-"), opt)
+			return a.cmdDownloadDryRun(args[1], first, last, isRange, opt)
 		}
-		ep, ok := parseEpisode(args[2], opt.json)
+		// «N» — як завжди одна серія; «N-M» (навіть «3-3») — діапазон.
+		if !isRange {
+			ep, ok := parseEpisode(args[2], opt.json)
+			if !ok {
+				return 2
+			}
+			return a.cmdDownload(args[1], ep, ep, false, opt)
+		}
+		first, last, ok := parseEpisodeRange(args[2], opt.json)
 		if !ok {
 			return 2
 		}
-		return a.cmdDownload(args[1], ep, opt)
+		return a.cmdDownload(args[1], first, last, true, opt)
 	}},
 	"downloads": {readOnly: true, minArgs: 1, maxArgs: 1, run: func(a *app, _ context.Context, _ []string, opt options) int {
 		return a.cmdDownloads(opt)
@@ -352,6 +386,20 @@ func run(args []string) (code int) {
 			opt.fresh = true
 		case a == "--version":
 			opt.version = true
+		case a == "--keep-going":
+			opt.keepGoing = true
+		case a == "--progress":
+			opt.progress = true
+		case isFlag(a, "--stall-timeout"):
+			v, ok := flagValue(args, &i, "--stall-timeout")
+			if !ok {
+				return usageError(opt.json)
+			}
+			d, err := time.ParseDuration(v)
+			if err != nil || d < 0 {
+				return usageError(opt.json)
+			}
+			opt.stallTimeout, opt.stallSet = d, true
 		case isFlag(a, "--quality"):
 			v, ok := flagValue(args, &i, "--quality")
 			if !ok {
@@ -443,7 +491,7 @@ func usageError(jsonOut bool) int {
 var version = ""
 
 // features — кожен етап дописує в кінець назви доданих можливостей.
-var features = []string{"dry_run_range", "layout_plex", "error_reason", "info", "layout_auto"}
+var features = []string{"dry_run_range", "layout_plex", "error_reason", "info", "layout_auto", "download_range", "progress"}
 
 func buildVersion() string {
 	if version != "" {
@@ -712,8 +760,8 @@ func parseEpisode(s string, jsonOut bool) (int, bool) {
 	return ep, true
 }
 
-// parseEpisodeRange — «N» або «N-M» (лише для download --dry-run), не
-// ширше за maxDryRunSpan серій.
+// parseEpisodeRange — «N» або «N-M» (лише для download), не ширше за
+// maxRangeSpan серій.
 func parseEpisodeRange(s string, jsonOut bool) (int, int, bool) {
 	firstText, lastText, isRange := strings.Cut(s, "-")
 	first, err := strconv.Atoi(firstText)
@@ -721,7 +769,7 @@ func parseEpisodeRange(s string, jsonOut bool) (int, int, bool) {
 	if err == nil && isRange {
 		last, err = strconv.Atoi(lastText)
 	}
-	if err != nil || first < 1 || last < first || last-first >= maxDryRunSpan {
+	if err != nil || first < 1 || last < first || last-first >= maxRangeSpan {
 		fail(jsonOut, i18n.CodeUsage, fmt.Sprintf(i18n.MsgBadEpisode, s))
 		return 0, 0, false
 	}
@@ -855,9 +903,6 @@ func (a *app) cmdResolve(ctx context.Context, id string, ep int, opt options) in
 }
 
 func (a *app) printCommandError(err error) { failErr(a.json, a.debug, err) }
-
-// fail — помилка команди без класу-сентинела (вжиток, якість, скасування).
-func (a *app) fail(code, text string) { fail(a.json, code, text) }
 
 func (a *app) engine() *playback.Engine {
 	eng := a.engineWithoutPlayer()

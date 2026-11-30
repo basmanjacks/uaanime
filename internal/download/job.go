@@ -103,6 +103,12 @@ type Job struct {
 	Layout  Layout
 	Meta    TitleMeta
 	Resolve ResolveFunc
+	// StallTimeout — скільки завдання може не отримати жодного байта тіла,
+	// перш ніж упасти з errs.ErrStalled; 0 — без обмеження (так ставить TUI).
+	// Годинник іде від старту завдання, тож зависла резолюція чи плейлист
+	// теж рахуються. Це не idleTimeout: той рятує одну спробу ретраєм, а цей
+	// зупиняє все завдання.
+	StallTimeout time.Duration
 }
 
 // State — стан завдання. Термінальні три: Done, Failed, Cancelled.
@@ -180,12 +186,22 @@ func run(ctx context.Context, f *httpx.Fetcher, j Job, report func(Progress)) (P
 	}
 	report(p)
 
-	err := download(ctx, f, j, &p, report)
+	jctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	watch := newStallWatch(j.StallTimeout, func() { cancel(errs.ErrStalled) })
+	defer watch.stop()
+
+	err := download(jctx, f, j, &p, report, watch)
 	p.BytesPerSec, p.ETA = 0, 0
 	switch {
 	case err == nil:
 		p.State = StateDone
 		p.Total, p.Exact = p.Bytes, true
+	case errors.Is(context.Cause(jctx), errs.ErrStalled):
+		// Перевірка раніше за скасування: сторож скасовує той самий контекст,
+		// але людина нічого не натискала — це збій, а не її рішення.
+		p.State = StateFailed
+		p.Err = fmt.Errorf("серія %d: %w", j.Episode, errs.ErrStalled)
 	case ctx.Err() != nil:
 		// Скасування завжди має свій текст: людина натиснула X або вийшла з
 		// застосунку, і «джерело зламалось» тут було б брехнею.
@@ -199,7 +215,7 @@ func run(ctx context.Context, f *httpx.Fetcher, j Job, report func(Progress)) (P
 	return p, p.Err
 }
 
-func download(ctx context.Context, f *httpx.Fetcher, j Job, p *Progress, report func(Progress)) error {
+func download(ctx context.Context, f *httpx.Fetcher, j Job, p *Progress, report func(Progress), watch *stallWatch) error {
 	if j.Resolve == nil {
 		return fmt.Errorf("завдання без резолюції: %w", errs.ErrNoStream)
 	}
@@ -326,7 +342,7 @@ func download(ctx context.Context, f *httpx.Fetcher, j Job, p *Progress, report 
 		return diskError(folder, err)
 	}
 
-	t := &transfer{f: f, part: part, bw: bufio.NewWriterSize(part, writeBuffer), p: p, report: report}
+	t := &transfer{f: f, part: part, bw: bufio.NewWriterSize(part, writeBuffer), p: p, report: report, watch: watch}
 	t.lastAt = time.Now()
 	if plan.Kind == KindHLS {
 		err = t.hls(ctx, q)
@@ -465,6 +481,8 @@ type transfer struct {
 	bw     *bufio.Writer
 	p      *Progress
 	report func(Progress)
+	// watch — сторож Job.StallTimeout; nil — вимкнено.
+	watch *stallWatch
 
 	lastReport time.Time
 	lastAt     time.Time
@@ -670,7 +688,7 @@ func (t *transfer) segmentOnce(ctx context.Context, rawURL string, headers map[s
 	}
 	defer func() { _ = res.Body.Close() }()
 
-	n, err := pump(func(p []byte) error { buf.Write(p); return nil }, res.Body, timer, maxSegmentSize)
+	n, err := pump(func(p []byte) error { buf.Write(p); return nil }, res.Body, timer, t.watch, maxSegmentSize)
 	if err != nil {
 		return stallOr(&stalled, err)
 	}
@@ -758,7 +776,7 @@ func (t *transfer) fileAttempt(ctx context.Context, q Quality, written, total *i
 		}
 		t.progress(false)
 		return nil
-	}, res.Body, timer, 0)
+	}, res.Body, timer, t.watch, 0)
 	*written += n
 	if err != nil {
 		return false, stallOr(&stalled, err)
@@ -781,17 +799,19 @@ func (t *transfer) restart(written *int64) error {
 	return nil
 }
 
-// pump переливає src у write, перезаводячи watchdog на кожній порції байтів.
-// limit > 0 обмежує обсяг; перевищення — errTooBig. io.Copy тут не годиться
-// саме через watchdog: тайм-аут має бути на паузу між байтами, а не на весь
-// файл.
-func pump(write func([]byte) error, src io.Reader, timer *time.Timer, limit int64) (int64, error) {
+// pump переливає src у write, перезаводячи watchdog спроби і сторож завдання
+// (watch, може бути nil) на кожній порції байтів. Це єдина точка, де тіло
+// приходить і для HLS, і для файла. limit > 0 обмежує обсяг; перевищення —
+// errTooBig. io.Copy тут не годиться саме через watchdog: тайм-аут має бути на
+// паузу між байтами, а не на весь файл.
+func pump(write func([]byte) error, src io.Reader, timer *time.Timer, watch *stallWatch, limit int64) (int64, error) {
 	buf := make([]byte, 128<<10)
 	var n int64
 	for {
 		m, err := src.Read(buf)
 		if m > 0 {
 			timer.Reset(idleTimeout)
+			watch.alive()
 			n += int64(m)
 			if limit > 0 && n > limit {
 				return n, fmt.Errorf("перевищено %d байт: %w", limit, errTooBig)
@@ -807,6 +827,41 @@ func pump(write func([]byte) error, src io.Reader, timer *time.Timer, limit int6
 			return n, err
 		}
 	}
+}
+
+// stallWatch — сторож Job.StallTimeout: якщо за d не прийшло жодного байта
+// тіла, кличе fire (скасування контексту завдання з причиною ErrStalled).
+// alive кличуть одразу кілька HLS-воркерів, тож Reset — під м'ютексом.
+type stallWatch struct {
+	mu    sync.Mutex
+	d     time.Duration
+	timer *time.Timer
+}
+
+// newStallWatch повертає nil для d <= 0: nil-сторож нічого не робить.
+func newStallWatch(d time.Duration, fire func()) *stallWatch {
+	if d <= 0 {
+		return nil
+	}
+	return &stallWatch{d: d, timer: time.AfterFunc(d, fire)}
+}
+
+func (w *stallWatch) alive() {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.timer.Reset(w.d)
+}
+
+func (w *stallWatch) stop() {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.timer.Stop()
 }
 
 // stallOr перекладає скасування за watchdog у транспортну помилку: для

@@ -140,7 +140,8 @@ uaanime info <title-id> --json
 uaanime episodes <title-id> [--fresh] --json
 uaanime resolve <title-id> <серія> [--studio назва] [--kind тип] --json
 uaanime play <title-id> <серія> [--dry-run]
-uaanime download <title-id> <серія> [--studio назва] [--kind тип] [--quality 1080] [--dir шлях] [--layout plex|auto] [--json]
+uaanime download <title-id> <серія|N-M> [--studio назва] [--kind тип] [--quality 1080] [--dir шлях] [--layout plex|auto]
+                 [--keep-going] [--stall-timeout 10m] [--progress] [--json]
 uaanime download <title-id> <серія|N-M> --dry-run [--studio назва] [--kind тип] [--json]
 uaanime downloads [--dir шлях] [--json]
 uaanime doctor
@@ -170,18 +171,19 @@ uaanime version [--json]     # або uaanime --version
 з'єднання, DNS, 404, збій відеохоста, помилка вжитку). Збій відеохоста ніколи не дає
 `site_down` — це завжди про сам сайт. `retryable: true` означає, що той самий запит має сенс
 повторити пізніше: причини `rate_limited`, `site_down`, `timeout` і коди `offline`,
-`stream_expired`, `download_busy`, `store_busy`. Сирий HTTP-код — лише в `message` під `--debug`.
+`stream_expired`, `stalled`, `download_busy`, `store_busy`. Сирий HTTP-код — лише в `message` під `--debug`.
 
 `message` — той самий текст, що без `--json`. Коди: `offline` (немає мережі), `provider`
 (сайт не відповів як слід), `no_stream` (серії чи потоку немає), `host_unsupported` (релізи
 є, але жоден відеохост не підтримується), `release_unavailable` (запитаного релізу немає),
 `quality_missing` (запитаної якості немає), `cancelled`, `usage` (неправильні аргументи),
 `internal`; для завантаження ще `already_saved`, `download_busy`, `disk_full`,
-`no_write_access`, `stream_encrypted`, `stream_unsupported`, `stream_expired`, а також
+`no_write_access`, `stream_encrypted`, `stream_unsupported`, `stream_expired`, `stalled`, а також
 `store_busy`, `no_player`, `player`, `saved_file_missing`, `layout_conflict`.
 
 `version --json` дає `version` і `features` — список можливостей цієї збірки
-(`dry_run_range`, `layout_plex`, `error_reason`, `info`, `layout_auto`); скрипт перевіряє назву
+(`dry_run_range`, `layout_plex`, `error_reason`, `info`, `layout_auto`, `download_range`,
+`progress`); скрипт перевіряє назву
 в списку, а не номер версії.
 
 `info <title-id> --json` — відомості зі сторінки тайтлу одним запитом. Усі ключі є завжди;
@@ -206,6 +208,41 @@ uaanime version [--json]     # або uaanime --version
 Числова `--quality` означає точну якість: якщо вона недоступна, інша не підставляється.
 Під `--json` команда друкує один об'єкт: `path`, `bytes`, `height`, `seconds` і що саме
 збережено — `id`, `episode`, `studio`, `kind` (ті самі значення, що в службовому файлі серії).
+
+`download <title-id> N-M` качає діапазон (до 200 серій) по черзі. Сторінка тайтлу
+читається один раз на весь діапазон, `--layout auto` перевіряється один раз до мережі, а
+решта прапорців діє на кожну серію так само, як для однієї. Під `--json` кожна серія
+дає один компактний рядок на stdout одразу після завершення. Успіх містить ті самі поля,
+що й для однієї серії. Невдача — `id`, `episode` і `error` у форматі JSON-помилок:
+
+```json
+{"path":"/srv/anime/Фрірен, що проводжає в останню путь (1 сезон)/Фрірен… - 01 - 4UA [Озв, 1080p].ts","bytes":734003200,"height":1080,"seconds":412.37,"id":"anitube:4465-frren-scho-provodzhaye-v-ostannyu-put-1-sezon","episode":1,"studio":"4UA","kind":"voiceover"}
+{"id":"anitube:4465-frren-scho-provodzhaye-v-ostannyu-put-1-sezon","episode":2,"error":{"code":"release_unavailable","message":"запитаного релізу для серії немає або він зараз недоступний","reason":"unknown","retryable":false}}
+```
+
+Без `--keep-going` діапазон зупиняється на першій невдалій серії: наступні не качаються й
+не друкуються. З `--keep-going` пробуються всі серії. Код виходу 0, лише коли вдалися всі,
+інакше 1. Серія, яка вже лежить у тій самій якості, дає `already_saved` і теж рахується
+невдачею, тож повторний запуск частково скачаного діапазону варто робити з `--keep-going`.
+`Ctrl+C` зупиняє весь діапазон, навіть із `--keep-going`: поточна серія отримує рядок
+`cancelled`. Помилка до першої серії (неправильний id, `layout_conflict`, сайт не віддав
+сторінку тайтлу) друкується, як завжди, одним рядком на stderr при порожньому stdout.
+Без `--json` кожна збережена серія дає рядок «Збережено» на stdout, а невдала — рядок
+«Серія N не завантажилась: …» на stderr.
+
+`--progress` пише на stderr JSON-рядки прогресу не частіше разу на 5 секунд (для однієї
+серії і для діапазону). `total` дорівнює `0`, коли розмір невідомий, `eta` (секунди) — `0`,
+коли час невідомий:
+
+```json
+{"progress":{"episode":3,"bytes":157286400,"total":734003200,"eta":96}}
+```
+
+Якщо завантаження довше за `--stall-timeout` (типово `10m`; формат `90s`, `15m`; `0`
+вимикає) не отримує жодного байта, воно переривається помилкою `stalled` з
+`"retryable":true`, а незавершений файл прибирається. Час рахується від старту серії, тож
+зависле отримання потоку теж враховується. Окремий обрив одного запиту (60 с без даних)
+uaanime, як і раніше, спершу сам повторює.
 
 Якщо реліз лежить на кількох відеохостах (плеєрах), `download` порівнює їх і бере хост
 із найвищою якістю; за рівної — той, що обрано для перегляду. Реліз (студія й тип) при

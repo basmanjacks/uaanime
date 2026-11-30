@@ -19,6 +19,7 @@ func TestDownloadErrorsHaveOwnText(t *testing.T) {
 		errs.ErrAlreadySaved:      MsgAlreadySaved,
 		errs.ErrSavedFileMissing:  MsgSavedFileMissing,
 		errs.ErrDownloadBusy:      MsgDownloadBusy,
+		errs.ErrStalled:           MsgDownloadStalled,
 	}
 	seen := map[string]bool{}
 	for err, want := range cases {
@@ -71,5 +72,19 @@ func TestDownloadPlurals(t *testing.T) {
 	}
 	if got := QualityLabel(720); got != "720p" {
 		t.Errorf("QualityLabel(720) = %q", got)
+	}
+}
+
+// Зависле завантаження — свій код і повтор доречний: мережа ожила — качай знову.
+func TestStalledErrorClass(t *testing.T) {
+	err := fmt.Errorf("серія 2: %w", errs.ErrStalled)
+	if got := ErrorCode(err); got != CodeStalled || CodeStalled != "stalled" {
+		t.Fatalf("ErrorCode = %q, want stalled", got)
+	}
+	if !ErrorRetryable(err) {
+		t.Fatalf("stalled має бути retryable")
+	}
+	if ErrorCode(fmt.Errorf("x: %w", errs.ErrCancelled)) == CodeStalled {
+		t.Fatalf("скасування не є зависанням")
 	}
 }

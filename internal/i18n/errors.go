@@ -54,6 +54,7 @@ const (
 	CodeQualityMissing     = "quality_missing"
 	CodeCancelled          = "cancelled"
 	CodeLayoutConflict     = "layout_conflict"
+	CodeStalled            = "stalled"
 )
 
 type errorClass struct {
@@ -79,6 +80,7 @@ var errorClasses = []errorClass{
 	{errs.ErrEncryptedStream, "stream_encrypted", MsgStreamEncrypted, false},
 	{errs.ErrUnsupportedStream, "stream_unsupported", MsgStreamUnsupported, false},
 	{errs.ErrStreamExpired, "stream_expired", MsgStreamExpired, true},
+	{errs.ErrStalled, CodeStalled, MsgDownloadStalled, true},
 	{errs.ErrAlreadySaved, "already_saved", MsgAlreadySaved, false},
 	{errs.ErrSavedFileMissing, "saved_file_missing", MsgSavedFileMissing, false},
 	{errs.ErrDownloadBusy, "download_busy", MsgDownloadBusy, true},

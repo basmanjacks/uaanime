@@ -764,3 +764,180 @@ func TestRunQualityGoneAfterPreflightDoesNotSubstitute(t *testing.T) {
 		t.Fatalf("automatic quality: %+v %v", p, err)
 	}
 }
+
+// ------------------------------------------------------- StallTimeout завдання
+
+// stallJob — завдання зі сторожем «жодного байта за d».
+func stallJob(dir, streamURL string, d time.Duration) Job {
+	j := jobFor(dir, refFrieren, 6, 720, streamURL)
+	j.StallTimeout = d
+	return j
+}
+
+// Сегмент тримається довше за StallTimeout: завдання падає зі своїм класом
+// (не «скасовано» — людина нічого не натискала) і не лишає .part.
+func TestRunStallTimeoutFailsJob(t *testing.T) {
+	quick(t, 10*time.Second) // watchdog спроби не має встигнути першим
+	dir := t.TempDir()
+	s := downloadtest.NewHLS(t, downloadtest.HLSOptions{Segments: 8, Referer: streamHeaders["Referer"]})
+	release := make(chan struct{})
+	s.BlockSegment(3, release)
+	t.Cleanup(func() { close(release) })
+
+	started := time.Now()
+	p, err := run(t.Context(), fetcherFor(downloadtest.Transport(s.Rewrites())), stallJob(dir, s.URL(), 200*time.Millisecond), nil)
+	if !errors.Is(err, errs.ErrStalled) || p.State != StateFailed {
+		t.Fatalf("err = %v, стан = %v, очікував ErrStalled і failed", err, p.State)
+	}
+	if errors.Is(err, errs.ErrCancelled) {
+		t.Fatalf("зависання не є скасуванням: %v", err)
+	}
+	if !errors.Is(p.Err, errs.ErrStalled) {
+		t.Fatalf("Progress.Err = %v", p.Err)
+	}
+	if took := time.Since(started); took > 5*time.Second {
+		t.Fatalf("зависання помічено за %v", took)
+	}
+	if p.Path != "" {
+		assertClean(t, filepath.Dir(p.Path))
+	}
+}
+
+// Годинник іде від старту завдання: зависла резолюція теж зависання.
+func TestRunStallTimeoutCoversResolve(t *testing.T) {
+	quick(t, 10*time.Second)
+	dir := t.TempDir()
+	job := Job{Ref: refFrieren, Episode: 6, Dir: dir, StallTimeout: 150 * time.Millisecond,
+		Resolve: func(ctx context.Context) (Target, error) {
+			<-ctx.Done()
+			return Target{}, ctx.Err()
+		}}
+	p, err := run(t.Context(), fetcherFor(downloadtest.Transport(nil)), job, nil)
+	if !errors.Is(err, errs.ErrStalled) || p.State != StateFailed {
+		t.Fatalf("err = %v, стан = %v", err, p.State)
+	}
+}
+
+// StallTimeout 0 — сторожа немає: пауза довша за будь-який поріг не вбиває
+// завдання (так качає TUI).
+func TestRunStallTimeoutZeroIsOff(t *testing.T) {
+	quick(t, 10*time.Second)
+	dir := t.TempDir()
+	s := downloadtest.NewHLS(t, downloadtest.HLSOptions{Segments: 4, Referer: streamHeaders["Referer"]})
+	s.SlowSegment(2, 400*time.Millisecond)
+
+	p, err := run(t.Context(), fetcherFor(downloadtest.Transport(s.Rewrites())), stallJob(dir, s.URL(), 0), nil)
+	if err != nil || p.State != StateDone {
+		t.Fatalf("err = %v, стан = %v", err, p.State)
+	}
+}
+
+// trickleServer віддає кожен сегмент дрібними порціями з паузами: тіло тече
+// повільно, але без жодної паузи, довшої за gap.
+func trickleServer(t *testing.T, host string, segments, chunks int, gap time.Duration) (string, map[string]string) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "index.m3u8") {
+			var b strings.Builder
+			b.WriteString("#EXTM3U\n#EXT-X-VERSION:3\n")
+			for i := range segments {
+				fmt.Fprintf(&b, "#EXTINF:5.0,\nseg%d.ts\n", i)
+			}
+			b.WriteString("#EXT-X-ENDLIST\n")
+			_, _ = fmt.Fprint(w, b.String())
+			return
+		}
+		i := -1
+		_, _ = fmt.Sscanf(filepath.Base(r.URL.Path), "seg%d.ts", &i)
+		if i < 0 || i >= segments {
+			http.NotFound(w, r)
+			return
+		}
+		body := downloadtest.Segment(i)
+		w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+		w.WriteHeader(http.StatusOK)
+		step := len(body) / chunks
+		for c := range chunks {
+			end := (c + 1) * step
+			if c == chunks-1 {
+				end = len(body)
+			}
+			_, _ = w.Write(body[c*step : end])
+			w.(http.Flusher).Flush()
+			select {
+			case <-time.After(gap):
+			case <-r.Context().Done():
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return "https://" + host + "/index.m3u8", map[string]string{host: srv.URL}
+}
+
+// Повільне, але живе тіло: завантаження триває довше за поріг, проте байти
+// приходять частіше — сторож мовчить.
+func TestRunSlowFlowingBodyDoesNotStall(t *testing.T) {
+	quick(t, 10*time.Second)
+	dir := t.TempDir()
+	url, rewrites := trickleServer(t, "trickle.test", 1, 10, 50*time.Millisecond)
+
+	started := time.Now()
+	job := jobFor(dir, refFrieren, 6, 0, url) // медіаплейлист без якостей
+	job.StallTimeout = 250 * time.Millisecond
+	p, err := run(t.Context(), fetcherFor(downloadtest.Transport(rewrites)), job, nil)
+	if err != nil || p.State != StateDone {
+		t.Fatalf("err = %v, стан = %v", err, p.State)
+	}
+	if took := time.Since(started); took < 250*time.Millisecond {
+		t.Fatalf("тіло прийшло за %v — тест не довів, що завантаження довше за поріг", took)
+	}
+	if got := readFile(t, p.Path); !bytes.Equal(got, downloadtest.Segment(0)) {
+		t.Fatalf("байти не збігаються (%d)", len(got))
+	}
+}
+
+// Скасування людиною лишається скасуванням і з увімкненим сторожем.
+func TestRunCancelWithStallTimeoutIsCancelled(t *testing.T) {
+	quick(t, 10*time.Second)
+	dir := t.TempDir()
+	s := downloadtest.NewHLS(t, downloadtest.HLSOptions{Segments: 8, Referer: streamHeaders["Referer"]})
+	release := make(chan struct{})
+	s.BlockSegment(5, release)
+	t.Cleanup(func() { close(release) })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started := make(chan struct{})
+	var once sync.Once
+	report := func(p Progress) {
+		if p.SegmentsDone > 0 {
+			once.Do(func() { close(started) })
+		}
+	}
+	type result struct {
+		p   Progress
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		p, err := run(ctx, fetcherFor(downloadtest.Transport(s.Rewrites())), stallJob(dir, s.URL(), 5*time.Second), report)
+		done <- result{p, err}
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("завантаження не почалося")
+	}
+	cancel()
+	var r result
+	select {
+	case r = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("скасування не завершило завдання")
+	}
+	if !errors.Is(r.err, errs.ErrCancelled) || r.p.State != StateCancelled || errors.Is(r.err, errs.ErrStalled) {
+		t.Fatalf("err = %v, стан = %v", r.err, r.p.State)
+	}
+	assertClean(t, filepath.Dir(r.p.Path))
+}

@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -477,8 +479,360 @@ func TestDownloadDryRunRange(t *testing.T) {
 			t.Fatalf("download %s --dry-run = %d, want 2", bad, code)
 		}
 	}
-	// Діапазон без --dry-run — помилка вжитку, як і раніше.
-	if code, _, _ := runCLI(t, "download", fixtureTitleID, "1-2"); code != 2 {
-		t.Fatalf("download 1-2 = %d, want 2", code)
+	// Без --dry-run діапазон — справжнє завантаження, але синтаксис той самий.
+	for _, bad := range []string{"2-1", "0-3", "1-500", "x-2"} {
+		if code, _, _ := runCLI(t, "download", fixtureTitleID, bad); code != 2 {
+			t.Fatalf("download %s = %d, want 2", bad, code)
+		}
+	}
+}
+
+// ------------------------------------------------- діапазон, зависання, прогрес
+
+// episodeTwoEmbeds — embed-и серії 2 релізу FANVOXUA на всіх трьох плеєрах
+// фікстури. Стенд переписує потік БУДЬ-ЯКОЇ серії на один master.m3u8, тож
+// зламати рівно одну серію можна лише раніше — на її embed-сторінках.
+var episodeTwoEmbeds = []string{
+	"ashdi.vip/vod/104246",
+	"moonanime.art/iframe/mabgfygykaqfsyciyguwhdciner",
+	"tortuga.tw/vod/98563",
+}
+
+// failingEmbeds відповідає 404 на запити, URL яких містить один із шаблонів.
+type failingEmbeds struct {
+	next    http.RoundTripper
+	matches []string
+}
+
+func (f failingEmbeds) RoundTrip(req *http.Request) (*http.Response, error) {
+	for _, m := range f.matches {
+		if strings.Contains(req.URL.String(), m) {
+			return &http.Response{
+				StatusCode: http.StatusNotFound,
+				Status:     "404 Not Found",
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader("")),
+				Request:    req,
+			}, nil
+		}
+	}
+	return f.next.RoundTrip(req)
+}
+
+// failEpisodeTwo ламає серію 2 поверх downloadEnv.
+func failEpisodeTwo(t *testing.T) {
+	t.Helper()
+	inner := newTransport
+	newTransport = func() http.RoundTripper { return failingEmbeds{next: inner(), matches: episodeTwoEmbeds} }
+	t.Cleanup(func() { newTransport = inner })
+}
+
+// jsonLines — рядки stdout діапазону: кожен окремий компактний JSON.
+func jsonLines(t *testing.T, out string) []string {
+	t.Helper()
+	if out == "" {
+		return nil
+	}
+	if !strings.HasSuffix(out, "\n") {
+		t.Fatalf("stdout не закінчується переводом рядка: %q", out)
+	}
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	for _, l := range lines {
+		if !json.Valid([]byte(l)) || strings.HasPrefix(l, " ") {
+			t.Fatalf("рядок не є компактним JSON: %q", l)
+		}
+	}
+	return lines
+}
+
+func mustResultLine(t *testing.T, line string, ep int) downloadResult {
+	t.Helper()
+	var got downloadResult
+	dec := json.NewDecoder(strings.NewReader(line))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&got); err != nil {
+		t.Fatalf("рядок %q не downloadResult: %v", line, err)
+	}
+	if got.Episode != ep || got.ID != fixtureTitleID || got.Path == "" || got.Bytes <= 0 {
+		t.Fatalf("рядок = %+v, очікував серію %d", got, ep)
+	}
+	return got
+}
+
+// mustFailureLine — {"id","episode","error":{code,message,reason,retryable}}.
+func mustFailureLine(t *testing.T, line string, ep int) decodedJSONError {
+	t.Helper()
+	var keys map[string]json.RawMessage
+	mustJSON(t, line, &keys)
+	if len(keys) != 3 || keys["id"] == nil || keys["episode"] == nil || keys["error"] == nil {
+		t.Fatalf("рядок помилки має ключі %v: %s", keysOf(keys), line)
+	}
+	var v struct {
+		ID      string           `json:"id"`
+		Episode int              `json:"episode"`
+		Error   decodedJSONError `json:"error"`
+	}
+	mustJSON(t, line, &v)
+	if v.ID != fixtureTitleID || v.Episode != ep {
+		t.Fatalf("рядок помилки = %+v, очікував серію %d", v, ep)
+	}
+	var errKeys map[string]json.RawMessage
+	mustJSON(t, string(keys["error"]), &errKeys)
+	for _, k := range []string{"code", "message", "reason", "retryable"} {
+		if errKeys[k] == nil {
+			t.Fatalf("error без %q: %s", k, line)
+		}
+	}
+	return v.Error
+}
+
+// Діапазон: по компактному рядку на серію, обидві серії на диску.
+func TestDownloadRangeJSON(t *testing.T) {
+	_, dlDir, _ := downloadEnv(t, downloadtest.HLSOptions{})
+
+	code, out, errOut := runCLI(t, "download", fixtureTitleID, "1-2", "--json", "--dir", dlDir)
+	mustExit(t, 0, code, out, errOut)
+	lines := jsonLines(t, out)
+	if len(lines) != 2 {
+		t.Fatalf("рядків %d, очікував 2: %q", len(lines), out)
+	}
+	for i, l := range lines {
+		got := mustResultLine(t, l, i+1)
+		if f := savedFile(t, dlDir, i+1); got.Path != f.Path || got.Bytes != f.Bytes {
+			t.Fatalf("серія %d: %+v, на диску %+v", i+1, got, f)
+		}
+	}
+
+	// Повтор у ту саму папку: обидва завдання падають уже в черзі
+	// (already_saved — звичайний рядок помилки), і --keep-going іде далі.
+	code, out, errOut = runCLI(t, "download", fixtureTitleID, "1-2", "--keep-going", "--json", "--dir", dlDir)
+	mustExit(t, 1, code, out, errOut)
+	lines = jsonLines(t, out)
+	if len(lines) != 2 {
+		t.Fatalf("повтор: рядків %d, очікував 2: %q", len(lines), out)
+	}
+	for i, l := range lines {
+		if e := mustFailureLine(t, l, i+1); e.Code != "already_saved" {
+			t.Fatalf("повтор серії %d: код %q, очікував already_saved", i+1, e.Code)
+		}
+	}
+}
+
+// Серія 2 не резолвиться: без --keep-going діапазон зупиняється на ній, з
+// ним — іде далі; код 1 в обох випадках.
+func TestDownloadRangeFailure(t *testing.T) {
+	_, dlDir, _ := downloadEnv(t, downloadtest.HLSOptions{})
+	failEpisodeTwo(t)
+
+	code, out, errOut := runCLI(t, "download", fixtureTitleID, "1-3", "--studio", "FANVOXUA", "--json", "--dir", dlDir)
+	mustExit(t, 1, code, out, errOut)
+	if errOut != "" {
+		t.Fatalf("помилка діапазону має йти лише в stdout, stderr = %q", errOut)
+	}
+	lines := jsonLines(t, out)
+	if len(lines) != 2 {
+		t.Fatalf("рядків %d, очікував 2: %q", len(lines), out)
+	}
+	mustResultLine(t, lines[0], 1)
+	e := mustFailureLine(t, lines[1], 2)
+	if e.Code != i18n.CodeReleaseUnavailable {
+		t.Fatalf("серія 2: код %q, очікував %q", e.Code, i18n.CodeReleaseUnavailable)
+	}
+	if got := download.Saved(dlDir, fixtureRef(t))[3]; len(got) != 0 {
+		t.Fatalf("без --keep-going серію 3 не мали качати: %+v", got)
+	}
+
+	keepDir := t.TempDir()
+	code, out, errOut = runCLI(t, "download", fixtureTitleID, "1-3", "--studio", "FANVOXUA", "--keep-going", "--json", "--dir", keepDir)
+	mustExit(t, 1, code, out, errOut)
+	lines = jsonLines(t, out)
+	if len(lines) != 3 {
+		t.Fatalf("рядків %d, очікував 3: %q", len(lines), out)
+	}
+	mustResultLine(t, lines[0], 1)
+	mustFailureLine(t, lines[1], 2)
+	mustResultLine(t, lines[2], 3)
+	savedFile(t, keepDir, 1)
+	savedFile(t, keepDir, 3)
+
+	// Без --json: успіх — рядок «Збережено» на stdout, провал — серія і
+	// причина на stderr.
+	textDir := t.TempDir()
+	code, out, errOut = runCLI(t, "download", fixtureTitleID, "1-3", "--studio", "FANVOXUA", "--keep-going", "--dir", textDir)
+	mustExit(t, 1, code, out, errOut)
+	if n := strings.Count(out, strings.TrimSuffix(i18n.MsgDownloadDone, "%s")); n != 2 {
+		t.Fatalf("stdout має 2 рядки «збережено», є %d: %q", n, out)
+	}
+	mustContain(t, "stderr", errOut, fmt.Sprintf(i18n.MsgDownloadEpisodeFailed, 2, i18n.MsgReleaseUnavailable))
+}
+
+// Ctrl+C зупиняє весь діапазон навіть із --keep-going: поточна серія —
+// рядок cancelled, наступні не починаються, на диску нічого.
+func TestDownloadRangeCancelledBySignal(t *testing.T) {
+	_, dlDir, hls := downloadEnv(t, downloadtest.HLSOptions{Segments: 8})
+	release := make(chan struct{})
+	defer close(release)
+	hls.BlockSegment(6, release)
+
+	type result struct {
+		code        int
+		out, errOut string
+	}
+	done := make(chan result, 1)
+	go func() {
+		code, out, errOut := runCLI(t, "download", fixtureTitleID, "1-3", "--keep-going", "--json", "--dir", dlDir)
+		done <- result{code, out, errOut}
+	}()
+	waitFor(t, 10*time.Second, func() bool {
+		return strings.Contains(strings.Join(hls.Paths(), " "), "segment6.ts")
+	})
+	if err := syscall.Kill(syscall.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatalf("SIGINT: %v", err)
+	}
+	var r result
+	select {
+	case r = <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("download 1-3 не завершився після SIGINT")
+	}
+	mustExit(t, 1, r.code, r.out, r.errOut)
+	lines := jsonLines(t, r.out)
+	if len(lines) != 1 {
+		t.Fatalf("рядків %d, очікував 1: %q", len(lines), r.out)
+	}
+	if e := mustFailureLine(t, lines[0], 1); e.Code != i18n.CodeCancelled {
+		t.Fatalf("код %q, очікував cancelled", e.Code)
+	}
+	for _, name := range walkDir(t, dlDir) {
+		if strings.Contains(name, ".part") || strings.HasSuffix(name, ".ts") {
+			t.Fatalf("після скасування лишився %s", name)
+		}
+	}
+}
+
+// --stall-timeout: жодного байта за поріг — помилка stalled (повтор
+// доречний), а не «скасовано», і на диску нічого не лишилося.
+func TestDownloadStalled(t *testing.T) {
+	_, dlDir, hls := downloadEnv(t, downloadtest.HLSOptions{Segments: 8})
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	hls.BlockSegment(2, release)
+
+	started := time.Now()
+	code, out, errOut := runCLI(t, "download", fixtureTitleID, "1", "--stall-timeout", "300ms", "--json", "--dir", dlDir)
+	mustExit(t, 1, code, out, errOut)
+	got := jsonErrorOf(t, out, errOut)
+	if got.Code != i18n.CodeStalled {
+		t.Fatalf("код %q, очікував stalled: %s", got.Code, errOut)
+	}
+	mustJSONErrorDetails(t, got, "unknown", true, 0)
+	if took := time.Since(started); took > 30*time.Second {
+		t.Fatalf("зависання помічено за %v", took)
+	}
+	for _, name := range walkDir(t, dlDir) {
+		if strings.Contains(name, ".part") || strings.HasSuffix(name, ".ts") {
+			t.Fatalf("після зависання лишився %s", name)
+		}
+	}
+}
+
+// --progress: JSON-рядки прогресу на stderr, stdout — той самий один об'єкт.
+func TestDownloadProgressLines(t *testing.T) {
+	_, dlDir, hls := downloadEnv(t, downloadtest.HLSOptions{})
+	hls.SlowSegment(1, time.Second)
+
+	code, out, errOut := runCLI(t, "download", fixtureTitleID, "1", "--progress", "--json", "--dir", dlDir)
+	mustExit(t, 0, code, out, errOut)
+	dec := json.NewDecoder(strings.NewReader(out))
+	var res downloadResult
+	if err := dec.Decode(&res); err != nil || dec.More() {
+		t.Fatalf("stdout = %q, очікував рівно один об'єкт (%v)", out, err)
+	}
+	if !strings.HasPrefix(out, "{\n  ") {
+		t.Fatalf("одна серія друкується з відступами, як і раніше: %q", out)
+	}
+	lines := jsonLines(t, errOut)
+	if len(lines) == 0 {
+		t.Fatalf("на stderr жодного рядка прогресу")
+	}
+	for _, l := range lines {
+		var v map[string]map[string]json.RawMessage
+		mustJSON(t, l, &v)
+		p, ok := v["progress"]
+		if !ok || len(v) != 1 {
+			t.Fatalf("рядок прогресу %q", l)
+		}
+		for _, k := range []string{"episode", "bytes", "total", "eta"} {
+			if p[k] == nil {
+				t.Fatalf("рядок прогресу без %q: %s", k, l)
+			}
+		}
+		if string(p["episode"]) != "1" {
+			t.Fatalf("рядок прогресу не тієї серії: %s", l)
+		}
+	}
+}
+
+// Тротлінг рядків --progress: перший — одразу, далі не частіше за 5 с.
+func TestProgressThrottle(t *testing.T) {
+	now := time.Unix(1000, 0)
+	th := progressThrottle{every: 5 * time.Second, now: func() time.Time { return now }}
+	steps := []struct {
+		advance time.Duration
+		want    bool
+	}{
+		{0, true},
+		{time.Second, false},
+		{3999 * time.Millisecond, false},
+		{time.Millisecond, true},
+		{4 * time.Second, false},
+		{time.Second, true},
+	}
+	for i, s := range steps {
+		now = now.Add(s.advance)
+		if got := th.allow(); got != s.want {
+			t.Fatalf("крок %d: allow = %v, want %v", i, got, s.want)
+		}
+	}
+}
+
+// progressReporter пише лише знімки Running і лише крізь тротлінг.
+func TestProgressReporterWritesRunningOnly(t *testing.T) {
+	var buf strings.Builder
+	saved := stderr
+	stderr = &buf
+	defer func() { stderr = saved }()
+
+	now := time.Unix(1000, 0)
+	r := &progressReporter{throttle: progressThrottle{every: 5 * time.Second, now: func() time.Time { return now }}}
+	r.emit(download.Progress{Episode: 3, State: download.StateResolving})
+	r.emit(download.Progress{Episode: 3, State: download.StateRunning, Bytes: 10, Total: 100, ETA: 1600 * time.Millisecond})
+	r.emit(download.Progress{Episode: 3, State: download.StateRunning, Bytes: 20})
+	now = now.Add(5 * time.Second)
+	r.emit(download.Progress{Episode: 4, State: download.StateRunning, Bytes: 5})
+	want := `{"progress":{"episode":3,"bytes":10,"total":100,"eta":2}}` + "\n" +
+		`{"progress":{"episode":4,"bytes":5,"total":0,"eta":0}}` + "\n"
+	if buf.String() != want {
+		t.Fatalf("stderr = %q, want %q", buf.String(), want)
+	}
+	var off *progressReporter
+	off.emit(download.Progress{State: download.StateRunning}) // nil — вимкнено, без паніки
+}
+
+// Помилки вжитку нових прапорців — код 2 ще до мережі.
+func TestDownloadFlagUsage(t *testing.T) {
+	cliEnv(t)
+	for _, args := range [][]string{
+		{"download", fixtureTitleID, "1", "--stall-timeout", "x"},
+		{"download", fixtureTitleID, "1", "--stall-timeout", "-1s"},
+		{"download", fixtureTitleID, "1", "--stall-timeout=-5m"},
+		{"download", fixtureTitleID, "1", "--stall-timeout"},
+		{"download", fixtureTitleID, "1", "--stall-timeout", "--json"},
+		{"download", fixtureTitleID, "1", "--stall-timeout="},
+	} {
+		code, out, errOut := runCLI(t, args...)
+		if code != 2 {
+			t.Fatalf("%v = %d, want 2\nstdout: %s\nstderr: %s", args, code, out, errOut)
+		}
 	}
 }
