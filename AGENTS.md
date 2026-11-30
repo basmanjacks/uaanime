@@ -99,8 +99,16 @@ Check the v2 upgrade guide before writing UI code.
 ## Don't
 
 - Don't add unrequested features beyond the current product scope (`docs/build-brief.md`).
-- Don't turn this into a library manager or tracker sync client. Downloading single episodes
-  to a folder the user picks IS in scope since 2026-09-16 (package `internal/download`) —
-  that is the only downloading we do.
+- Since 2026-11-29 (owner's decisions, `docs/plans/2026-11-29-self-sufficient.md`) uaanime is
+  one self-sufficient service for its OWN downloads: following titles for new episodes,
+  subscriptions, muted titles, retries, replacing subtitles with a dub, re-downloading in better
+  quality, a 7-day trash, optional Plex refresh by token, and moving/renaming its own folders
+  (`relayout`). `uaanime sync` is one pass for an external timer, not a daemon. None of these
+  actions ever starts on its own — only when explicitly invoked.
+- Don't touch files uaanime did not create: anything without our marker or sidecar
+  (torrents, files saved from Telegram) is never moved, renamed or deleted. What we remove goes
+  to the trash first; final deletion is only of trash contents, by its index, never by pattern.
+- Don't turn this into a tracker sync client (AniList/MAL) or a torrent/Telegram manager.
+  A second provider is research only (`docs/providers.md`) until the owner approves it.
 - Don't add settings. The cap is 8 (`docs/build-brief.md`); adding a ninth means removing one.
 - Don't write architecture documents instead of code.
