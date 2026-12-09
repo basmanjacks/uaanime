@@ -20,7 +20,7 @@ Not "another ani-cli".
 
 ```bash
 make build            # go build -o bin/uaanime ./cmd/uaanime
-make test             # go test -race ./... — must pass with no network
+make test             # go test -race ./... + node --test for the remote page — must pass with no network
 make lint             # gofmt -l . && go vet ./... && golangci-lint run
 make run              # build + run TUI
 make record-fixtures  # refresh testdata/ from the live site (manual, never in CI)

@@ -1,6 +1,6 @@
 ---
 name: provider-repair
-description: Diagnose and fix a broken uaanime provider or video-host extractor. Use this whenever search returns nothing, an episode list is empty, a title page parses wrong, a stream fails to play, a parser test starts failing, or the user says a site "stopped working", "changed", or "is broken" — even if they do not mention providers or scraping. Also use when adding support for a new Ukrainian anime site or a new video host.
+description: Diagnose and fix a broken uaanime provider or video-host extractor. Use this whenever search returns nothing, an episode list is empty, a title page parses wrong, a stream fails to play, a parser test starts failing, or the user says a site "stopped working", "changed", or "is broken" — even if they do not mention providers or scraping. Also use when adding support for a new video host, or when researching a new Ukrainian anime site.
 ---
 
 # Provider repair
@@ -23,7 +23,7 @@ UAANIME_FIXTURES=1 ./bin/uaanime search "фрірен" --json     # fixtures sti
 ./bin/uaanime search "фрірен" --json                       # live search
 ./bin/uaanime episodes <title-id> --json                   # title page → episodes + releases
 ./bin/uaanime resolve <title-id> 1 --json                  # release → stream URL + headers
-./bin/uaanime play <title-id> 1 --dry-run                  # final mpv command
+./bin/uaanime play <title-id> 1 --dry-run                  # final player command (VLC by default, or mpv)
 ```
 
 This tells you the layer:
@@ -33,7 +33,7 @@ This tells you the layer:
 | Fixtures pass, live fails | site changed → `internal/provider` |
 | Fixtures also fail | our regression → `git log` the parser |
 | Episodes found, releases empty | studio/voice parsing → `internal/provider` |
-| Stream URL returned, mpv fails | `internal/extractor` or missing headers |
+| Stream URL returned, player fails | `internal/extractor` or missing headers |
 | Works in browser, 403 for us | headers (`Referer`, `User-Agent`) not propagated |
 
 Do not skip ahead. A missing `Referer` looks exactly like a dead site if you guess.
@@ -41,11 +41,16 @@ Do not skip ahead. A missing `Referer` looks exactly like a dead site if you gue
 ## 2. Record a fixture
 
 ```bash
-make record-fixtures                      # all
-go run ./tools/record -url <page-url> -name <fixture-name>   # one page
+make record-fixtures                      # all steps, from the live sites
+go run ./tools/record -only <step>        # one step: anitube, ashdi, tortuga, moonanime, moonanime-net
+go run ./tools/record -title <fixture>    # one canonical AniTube title, e.g. title-studio-error
+make record-fixtures-new                  # only the new AniTube fixtures
 ```
 
-Fixtures live in `internal/provider/<name>/testdata/`. Name them by what they cover, not by date:
+Page URLs live in the provider/extractor package, not in the tool: to cover a new page, add it there first.
+
+Fixtures live in `internal/provider/<name>/testdata/` (sites) and `internal/extractor/<host>/testdata/`
+(video hosts). Name them by what they cover, not by date:
 `search-multiword.html`, `title-multi-studio.html`, `title-single-release.html`, `title-ongoing.html`.
 
 Strip nothing from the HTML except analytics scripts. Trimmed fixtures hide the bug you will have next month.
@@ -102,7 +107,10 @@ Then open an issue rather than silently degrading.
 
 ## Adding a new site
 
-Implement the `Provider` interface, add fixtures for the four canonical pages (search, multi-studio
+A second provider is research only (`docs/providers.md`) until the owner approves it; until then,
+record findings there and write no provider code.
+
+Once approved: implement the `Provider` interface, add fixtures for the four canonical pages (search, multi-studio
 title, single-release title, ongoing title), register it, done. If you find yourself changing anything
 outside `internal/provider/` to support it, stop — that is the abstraction leaking, and it is a design
 bug worth fixing before the new provider ships.
