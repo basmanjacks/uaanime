@@ -834,7 +834,8 @@ func (a *app) cmdSearch(ctx context.Context, q string, jsonOut bool) int {
 		return 1
 	}
 	if jsonOut {
-		return printJSON(page.Titles)
+		// Порожня видача — це [], а не null: скрипти чекають на список.
+		return printJSON(append([]provider.TitleCard{}, page.Titles...))
 	}
 	if len(page.Titles) == 0 {
 		outln(i18n.MsgNothingFound)

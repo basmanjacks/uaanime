@@ -145,3 +145,12 @@ func TestCatalogCommandSiteDown(t *testing.T) {
 	mustExit(t, 1, code, out, errOut)
 	mustJSONErrorDetails(t, jsonErrorOf(t, out, errOut), "site_down", true, 0)
 }
+
+func TestSearchNothingIsEmptyList(t *testing.T) {
+	cliEnv(t)
+	code, out, errOut := runCLI(t, "search", "щщщщйцу", "--json")
+	mustExit(t, 0, code, out, errOut)
+	if out != "[]\n" {
+		t.Errorf("stdout = %q, очікував []", out)
+	}
+}
