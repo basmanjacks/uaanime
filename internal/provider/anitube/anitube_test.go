@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -49,24 +50,16 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 func TestFixtureTransportRoutesNewFixtures(t *testing.T) {
 	tests := []struct {
 		name     string
-		method   string
 		request  string
-		form     url.Values
 		wantFile string
 	}{
 		{
-			name:    "друга сторінка пошуку",
-			method:  http.MethodPost,
-			request: baseURL + "/index.php?do=search",
-			form: url.Values{
-				"story":        {searchPagedQuery},
-				"search_start": {"2"},
-			},
-			wantFile: "search-paged-2.html",
+			name:     "друга сторінка пошуку",
+			request:  searchURL(searchPagedQuery, 2),
+			wantFile: "search-grid-paged-2.html",
 		},
 		{
 			name:     "головна — джерело обох добірок",
-			method:   http.MethodGet,
 			request:  baseURL + "/",
 			wantFile: "catalog-fresh.html",
 		},
@@ -74,11 +67,7 @@ func TestFixtureTransportRoutesNewFixtures(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var body io.Reader
-			if tc.form != nil {
-				body = strings.NewReader(tc.form.Encode())
-			}
-			req, err := http.NewRequest(tc.method, tc.request, body)
+			req, err := http.NewRequest(http.MethodGet, tc.request, nil)
 			if err != nil {
 				t.Fatalf("NewRequest: %v", err)
 			}
@@ -93,56 +82,88 @@ func TestFixtureTransportRoutesNewFixtures(t *testing.T) {
 	}
 }
 
-func TestSearchPaginationForm(t *testing.T) {
-	fixture, err := os.ReadFile("testdata/search.html")
+func TestSearchPaginationRequest(t *testing.T) {
+	fixture, err := os.ReadFile("testdata/search-grid.html")
 	if err != nil {
 		t.Fatalf("ReadFile: %v", err)
 	}
-
-	tests := []struct {
-		name        string
-		page        int
-		searchStart string
-		resultFrom  string
-	}{
-		{name: "перша сторінка", page: 1, searchStart: "0", resultFrom: "1"},
-		{name: "друга сторінка", page: 2, searchStart: "2", resultFrom: "11"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			var body url.Values
-			transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				rawBody, readErr := io.ReadAll(req.Body)
-				if readErr != nil {
-					t.Fatalf("ReadAll(request body): %v", readErr)
-				}
-				body, readErr = url.ParseQuery(string(rawBody))
-				if readErr != nil {
-					t.Fatalf("ParseQuery(request body): %v", readErr)
-				}
-				return &http.Response{
-					StatusCode: http.StatusOK,
-					Body:       io.NopCloser(bytes.NewReader(fixture)),
-					Header:     make(http.Header),
-				}, nil
-			})
-
-			const query = "фрірен & друзі"
-			if _, err := New(httpx.NewClient(transport)).Search(t.Context(), query, tc.page); err != nil {
-				t.Fatalf("Search: %v", err)
-			}
-			want := url.Values{
-				"do":           {"search"},
-				"subaction":    {"search"},
-				"search_start": {tc.searchStart},
-				"full_search":  {"0"},
-				"result_from":  {tc.resultFrom},
-				"story":        {query},
-			}
-			if body.Encode() != want.Encode() {
-				t.Errorf("POST body = %q, очікував %q", body.Encode(), want.Encode())
-			}
+	const query = "фрірен & друзі"
+	for page, want := range map[int]url.Values{
+		1: {"do": {"search"}, "subaction": {"search"}, "story": {query}},
+		2: {"do": {"search"}, "subaction": {"search"}, "story": {query}, "page": {"2"}},
+	} {
+		var got *http.Request
+		transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			got = req
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(bytes.NewReader(fixture)),
+				Header:     make(http.Header),
+			}, nil
 		})
+		if _, err := New(httpx.NewClient(transport)).Search(t.Context(), query, page); err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		if got.Method != http.MethodGet || got.URL.Path != "/index.php" || got.URL.Query().Encode() != want.Encode() {
+			t.Errorf("сторінка %d: запит %s %s, очікував GET /index.php?%s", page, got.Method, got.URL, want.Encode())
+		}
+	}
+}
+
+// Нова видача (2026-12): сітка div.as-grid. Рейтингу й жанрів у ній немає.
+func TestSearchGrid(t *testing.T) {
+	page, err := fixtureClient().Search(t.Context(), searchFixtureQuery, 1)
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(page.Titles) != 3 || page.HasMore {
+		t.Fatalf("карток %d, HasMore %v, очікував 3 і false", len(page.Titles), page.HasMore)
+	}
+	first := page.Titles[0]
+	if first.Slug != "4465-frren-scho-provodzhaye-v-ostannyu-put-1-sezon" ||
+		first.Name != "Фрірен, що проводжає в останню путь (1 сезон)" {
+		t.Errorf("перша картка = %+v", first.TitleRef)
+	}
+	if first.Year != 2023 || first.Episodes != "28 з 28" || first.EpAired != 28 || first.EpTotal != 28 {
+		t.Errorf("рік і серії = %d, %q (%d/%d)", first.Year, first.Episodes, first.EpAired, first.EpTotal)
+	}
+	if !first.HasDub || !first.HasSub || !slices.Contains(first.Studios, "Glass Moon") || !slices.Contains(first.Studios, "4UA") {
+		t.Errorf("озвучення/саби = %v/%v, студії = %v", first.HasDub, first.HasSub, first.Studios)
+	}
+}
+
+// «Далі» є, доки сайт показує посилання rel=next, а не за кількістю карток.
+func TestSearchGridPages(t *testing.T) {
+	c := fixtureClient()
+	for page := 1; page <= 2; page++ {
+		got, err := c.Search(t.Context(), searchPagedQuery, page)
+		if err != nil {
+			t.Fatalf("Search(%d): %v", page, err)
+		}
+		if len(got.Titles) != 30 || !got.HasMore {
+			t.Errorf("сторінка %d: карток %d, HasMore %v, очікував 30 і true", page, len(got.Titles), got.HasMore)
+		}
+	}
+	dubOnly, err := c.Search(t.Context(), searchPagedQuery, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(dubOnly.Titles, func(card provider.TitleCard) bool { return card.HasDub && !card.HasSub }) {
+		t.Error("жодної картки з самою позначкою DUB — клас div.dub не читається")
+	}
+}
+
+// Порожня видача — лише та, яку сайт сам назвав порожньою. Незнайома сторінка
+// має бути помилкою джерела, а не «нічого не знайдено».
+func TestSearchEmptyVersusUnknownPage(t *testing.T) {
+	page, err := fixtureClient().Search(t.Context(), searchEmptyQuery, 1)
+	if err != nil || len(page.Titles) != 0 || page.HasMore {
+		t.Fatalf("порожній запит: %+v, %v", page, err)
+	}
+	for _, body := range []string{"", "<html><body><div class=\"new-grid\">картки нового дизайну</div></body></html>"} {
+		if _, err := parseSearch([]byte(body)); !errors.Is(err, errs.ErrProvider) {
+			t.Errorf("parseSearch(%q) = %v, очікував ErrProvider", body, err)
+		}
 	}
 }
 
@@ -165,15 +186,14 @@ func TestContract(t *testing.T) {
 	})
 }
 
-func TestParseCards(t *testing.T) {
-	body, err := os.ReadFile("testdata/search.html")
-	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
+// Стара видача (article.story, до 2026-12): розбір лишається на випадок відкату.
+func TestSearchStoryLayout(t *testing.T) {
+	for file, want := range map[string]int{"search-paged.html": 10, "search-paged-2.html": 10} {
+		if page := parseSearchFile(t, file); len(page.Titles) != want || !page.HasMore {
+			t.Errorf("%s: карток %d, HasMore %v", file, len(page.Titles), page.HasMore)
+		}
 	}
-	cards, err := parseCards(body)
-	if err != nil {
-		t.Fatalf("parseCards: %v", err)
-	}
+	cards := parseSearchFile(t, "search.html").Titles
 	if len(cards) != 3 {
 		t.Fatalf("len(cards) = %d, очікував 3", len(cards))
 	}
@@ -200,6 +220,19 @@ func TestParseCards(t *testing.T) {
 	if len(first.Genres) < 3 {
 		t.Errorf("Genres = %v, очікував щонайменше 3", first.Genres)
 	}
+}
+
+func parseSearchFile(t *testing.T, file string) provider.Page {
+	t.Helper()
+	body, err := os.ReadFile("testdata/" + file)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	page, err := parseSearch(body)
+	if err != nil {
+		t.Fatalf("parseSearch(%s): %v", file, err)
+	}
+	return page
 }
 
 // Обидві добірки читаються з однієї головної сторінки — фікстура catalog-fresh.html.
@@ -248,6 +281,9 @@ func TestCatalogFresh(t *testing.T) {
 		}
 		seen[card.Slug] = true
 	}
+	if first := cards[0]; first.Year == 0 || first.EpAired == 0 || len(first.Genres) == 0 || !first.HasDub && !first.HasSub {
+		t.Errorf("новинка без метаданих картки: %+v", first)
+	}
 }
 
 func TestCatalogUnknownKindIsProviderError(t *testing.T) {
@@ -257,29 +293,17 @@ func TestCatalogUnknownKindIsProviderError(t *testing.T) {
 	}
 }
 
-func TestParseCardsMalformed(t *testing.T) {
-	tests := []struct {
-		name string
-		html string
-		want int
-	}{
-		{name: "сміття", html: "<html><body><div>сміття</div></body></html>", want: 0},
-		{
-			name: "обрізана картка",
-			html: `<article class="story"><h2 itemprop="name"><a href="https://anitube.in.ua/4465-frren-scho-provodzhaye-v-ostannyu-put-1-sezon.html">Фрірен, що проводжає в останню путь (1 сезон)</a></h2><div class="story_infa"><dt>Рік виходу аніме:</dt>`,
-			want: 1,
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			cards, err := parseCards([]byte(tc.html))
-			if err != nil {
-				t.Fatalf("parseCards: %v", err)
-			}
-			if len(cards) != tc.want {
-				t.Errorf("len(cards) = %d, очікував %d", len(cards), tc.want)
-			}
-		})
+// Обрізана відповідь: картка без закритих тегів усе одно читається.
+func TestSearchTruncatedCard(t *testing.T) {
+	const link = `<a href="https://anitube.in.ua/4465-frren-scho-provodzhaye-v-ostannyu-put-1-sezon.html">Фрірен</a>`
+	for _, html := range []string{
+		`<article class="story"><h2 itemprop="name">` + link + `</h2><div class="story_infa"><dt>Рік виходу аніме:</dt>`,
+		`<div class="as-grid"><div class="box"><div class="news_2"><div class="title2">` + link + `</div><div class="news_2_infa"><dt>Рік виходу аніме:</dt>`,
+	} {
+		page, err := parseSearch([]byte(html))
+		if err != nil || len(page.Titles) != 1 {
+			t.Errorf("parseSearch(%q) = %d карток, %v", html, len(page.Titles), err)
+		}
 	}
 }
 
@@ -500,15 +524,19 @@ func TestMalformedInputNoPanic(t *testing.T) {
 	}
 }
 
+// gridCard — сторінка пошуку з однією карткою.
+func gridCard(href, name string) string {
+	return `<div class="as-grid"><div class="news_2"><div class="title2"><a href="` + href + `">` + name + `</a></div></div></div>`
+}
+
 // URL картки будується зі слага, а не з href: ворожа сторінка не має змоги
 // скерувати застосунок на loopback (звідти й фетч, і запис у library.json).
 func TestCardURLIgnoresHref(t *testing.T) {
-	const html = `<article class="story"><h2 itemprop="name">` +
-		`<a href="http://127.0.0.1:9200/1-x.html">Тайтл</a></h2></article>`
-	cards, err := parseCards([]byte(html))
+	page, err := parseSearch([]byte(gridCard("http://127.0.0.1:9200/1-x.html", "Тайтл")))
 	if err != nil {
-		t.Fatalf("parseCards: %v", err)
+		t.Fatalf("parseSearch: %v", err)
 	}
+	cards := page.Titles
 	if len(cards) != 1 {
 		t.Fatalf("len(cards) = %d, очікував 1", len(cards))
 	}
@@ -528,24 +556,20 @@ func TestCardFromAnchorRejectsBadSlug(t *testing.T) {
 		"https://anitube.in.ua/4465-фрірен.html",
 		"https://anitube.in.ua/frren.html",
 	} {
-		cards, err := parseCards([]byte(`<article class="story"><h2 itemprop="name"><a href="` + href + `">Назва</a></h2></article>`))
-		if err != nil {
-			t.Fatalf("parseCards(%q): %v", href, err)
-		}
-		if len(cards) != 0 {
-			t.Errorf("parseCards(%q) = %+v, очікував порожньо", href, cards)
+		page, _ := parseSearch([]byte(gridCard(href, "Назва")))
+		if len(page.Titles) != 0 {
+			t.Errorf("parseSearch(%q) = %+v, очікував порожньо", href, page.Titles)
 		}
 	}
 }
 
 // Назва зі сторінки — недовірений текст: ESC-послідовність у ній перемалювала б термінал.
 func TestCardNameIsCleaned(t *testing.T) {
-	const html = `<article class="story"><h2 itemprop="name">` +
-		"<a href=\"https://anitube.in.ua/1-x.html\">Тайтл\x1b[2J</a></h2></article>"
-	cards, err := parseCards([]byte(html))
+	page, err := parseSearch([]byte(gridCard("https://anitube.in.ua/1-x.html", "Тайтл\x1b[2J")))
 	if err != nil {
-		t.Fatalf("parseCards: %v", err)
+		t.Fatalf("parseSearch: %v", err)
 	}
+	cards := page.Titles
 	if len(cards) != 1 || cards[0].Name != "Тайтл" {
 		t.Fatalf("cards = %+v, очікував назву %q", cards, "Тайтл")
 	}
@@ -599,6 +623,7 @@ func TestTitleName(t *testing.T) {
 		{"title-dub-layout", "Судзуме зачиняє двері"},
 		{"title-flat-ova", "На бій проти титанів (ОВА-1)"},
 		{"title-studio-error", "Королівство (2 сезон)"},
+		{"title-franchise", "Атака титанів: Фінальний сезон"},
 	}
 	if len(tests) != len(canonicalTitles) {
 		t.Fatalf("покрито %d фікстур із %d — нова фікстура без випадку в таблиці", len(tests), len(canonicalTitles))
@@ -726,11 +751,8 @@ func TestTitleNameTransportReasons(t *testing.T) {
 	}
 }
 
-func TestSearchPostStatusReason(t *testing.T) {
-	client := New(httpx.NewClient(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if req.Method != http.MethodPost {
-			t.Fatalf("метод пошуку = %q, очікував POST", req.Method)
-		}
+func TestSearchStatusReason(t *testing.T) {
+	client := New(httpx.NewClient(roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
 	})))
 	_, err := client.Search(t.Context(), "фрірен", 1)

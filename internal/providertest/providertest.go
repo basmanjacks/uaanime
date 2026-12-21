@@ -55,7 +55,7 @@ func Run(t *testing.T, p provider.Provider, c Cases) {
 	})
 
 	// Метадані картки — те, чим сторінка пошуку відрізняється від голого списку
-	// посилань. Половина як поріг: окремі тайтли справді бувають без року чи оцінки.
+	// посилань. Половина як поріг: окремі тайтли справді бувають без року чи серій.
 	t.Run("card-metadata", func(t *testing.T) {
 		if !p.Caps().Search {
 			t.Skip("провайдер не вміє шукати")
@@ -69,12 +69,12 @@ func Run(t *testing.T, p provider.Provider, c Cases) {
 		}
 		withMeta := 0
 		for _, card := range page.Titles {
-			if card.Year > 0 && card.Rating > 0 {
+			if card.Year > 0 && card.EpAired > 0 {
 				withMeta++
 			}
 		}
 		if withMeta*2 < len(page.Titles) {
-			t.Errorf("card-metadata: рік+рейтинг лише в %d з %d карток, очікував щонайменше половину",
+			t.Errorf("card-metadata: рік+серії лише в %d з %d карток, очікував щонайменше половину",
 				withMeta, len(page.Titles))
 		}
 	})

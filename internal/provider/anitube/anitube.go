@@ -1,16 +1,18 @@
 // Package anitube — провайдер для anitube.in.ua (DLE-двигун).
 //
 // Структура сайту, перевірена 2026-08-31:
-//   - пошук: POST /index.php?do=search (form: do, subaction, story…), результати —
-//     <article class="story"> з <h2 itemprop="name"><a href="/<newsID>-<slug>.html">;
-//   - пагінація пошуку (перевірено 2026-08-31): перша сторінка передає
-//     search_start=0/result_from=1, наступні — номер сторінки та зміщення по 10;
+//   - пошук (перевірено 2026-12-21, сайт переробив сторінку): GET
+//     /index.php?do=search&subaction=search&story=…[&page=N], по 30 карток
+//     div.as-grid div.news_2; наступна сторінка є, коли в nav.as-pager стоїть
+//     a[rel=next] (page за межами віддає останню сторінку, а не порожню).
+//     Без результатів — p.as-empty. До того був POST із картками
+//     <article class="story"> по 10 на сторінку — розбір обох лишається;
 //   - каталог: окремих URL немає — обидві добірки лежать на головній GET /
 //     (сезонний топ у div.box з h2 «Найкраще», новинки — у div.news_2);
 //   - сторінка тайтлу містить JS-змінну dle_login_hash; id новини — це числовий
 //     префікс слага (JS-змінна news_id є не всюди, data-news_id — fallback);
-//   - назва тайтлу (перевірено 2026-11-30) — <h2 id-mal=""> у правій колонці
-//     div.rcol; див. parseTitleName;
+//   - назва тайтлу (перевірено 2026-12-21) — <h1 class="ft-title" id-mal=""> у
+//     правій колонці div.rcol (раніше <h2 id-mal="">); див. parseTitleName;
 //   - плейлисти (перевірено 2026-09-01): GET /engine/ajax/playlists.php?news_id=N&xfield=playlist&user_hash=H →
 //     JSON {success, response}, response — HTML зі <li>: навігаційні (лише data-id)
 //     і серії (data-file + data-id);
@@ -50,7 +52,7 @@ const (
 	providerID    = "anitube"
 	providerName  = "AniTube"
 	baseURL       = "https://anitube.in.ua"
-	searchPerPage = 10
+	searchPerPage = 10 // повна сторінка старої видачі (article.story)
 	catalogLimit  = 20
 )
 
@@ -90,25 +92,14 @@ func RefFromSlug(slug string) (provider.TitleRef, error) {
 // у слаг будь-що, включно з traversal-послідовностями і не-ascii.
 var reSlug = regexp.MustCompile(`/(\d+-[A-Za-z0-9_-]+)\.html`)
 
-// searchRequest будує POST-форму пошуку. Її ж використовує запис фікстур —
-// форма мусить бути однією, інакше фікстура перестає відповідати реальному запиту.
-func searchRequest(ctx context.Context, story string, searchStart, resultFrom int) (*http.Request, error) {
-	form := url.Values{
-		"do":           {"search"},
-		"subaction":    {"search"},
-		"search_start": {strconv.Itoa(searchStart)},
-		"full_search":  {"0"},
-		"result_from":  {strconv.Itoa(resultFrom)},
-		"story":        {story},
+// searchURL — адреса сторінки пошуку. Її ж використовує запис фікстур: адреса
+// мусить бути однією, інакше фікстура перестає відповідати реальному запиту.
+func searchURL(story string, page int) string {
+	q := url.Values{"do": {"search"}, "subaction": {"search"}, "story": {story}}
+	if page > 1 {
+		q.Set("page", strconv.Itoa(page))
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		baseURL+"/index.php?do=search", strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, fmt.Errorf("пошук: створення запиту: %w: %w", errs.ErrProvider, err)
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	setCommonHeaders(req, baseURL+"/")
-	return req, nil
+	return baseURL + "/index.php?" + q.Encode()
 }
 
 // playlistsURL — AJAX-ендпоінт зі списком плейлистів тайтлу (спільний із записом фікстур).
@@ -118,25 +109,33 @@ func playlistsURL(newsID, loginHash string) string {
 }
 
 func (c *Client) Search(ctx context.Context, q string, page int) (provider.Page, error) {
-	searchStart := 0
-	resultFrom := 1
-	if page >= 2 {
-		searchStart = page
-		resultFrom = (page-1)*searchPerPage + 1
-	}
-	req, err := searchRequest(ctx, q, searchStart, resultFrom)
+	body, err := c.get(ctx, searchURL(q, page), baseURL+"/")
 	if err != nil {
-		return provider.Page{}, err
+		return provider.Page{}, fmt.Errorf("пошук: %w", err)
 	}
-	body, err := httpx.Do(c.http, req)
+	return parseSearch(body)
+}
+
+// parseSearch — сторінка пошуку цілком. Нуль карток — це «нічого не знайдено»
+// лише тоді, коли так каже сам сайт. Інакше розмітка змінилась, і мовчазний
+// порожній список брехав би: так 2026-12 пошук «не знаходив» нічого, а doctor
+// показував, що джерело працює.
+func parseSearch(body []byte) (provider.Page, error) {
+	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
 	if err != nil {
-		return provider.Page{}, fmt.Errorf("пошук: %w", siteErr(err))
+		return provider.Page{}, fmt.Errorf("пошук: розбір HTML: %w: %w", errs.ErrProvider, err)
 	}
-	cards, err := parseCards(body)
-	if err != nil {
-		return provider.Page{}, err
+	if cards := newsCards(doc.Find("div.as-grid div.news_2")); len(cards) > 0 {
+		more := doc.Find("nav.as-pager a[rel=next]").Length() > 0
+		return provider.Page{Titles: cards, HasMore: more}, nil
 	}
-	return provider.Page{Titles: cards, HasMore: len(cards) == searchPerPage}, nil
+	if cards := storyCards(doc); len(cards) > 0 {
+		return provider.Page{Titles: cards, HasMore: len(cards) == searchPerPage}, nil
+	}
+	if doc.Find("p.as-empty").Length() > 0 {
+		return provider.Page{}, nil
+	}
+	return provider.Page{}, fmt.Errorf("пошук: ні карток, ні p.as-empty (сайт змінив розмітку?): %w", errs.ErrProvider)
 }
 
 // Catalog: обидві добірки живуть на одній сторінці — головній. Окремих URL для
@@ -167,8 +166,8 @@ func (c *Client) Catalog(ctx context.Context, kind provider.CatalogKind) ([]prov
 	return cards, nil
 }
 
-// Блоки головної не несуть ні року, ні рейтингу — лише назву й посилання.
-// Решта полів TitleCard свідомо лишається нульовою: вигадувати метадані нема з чого.
+// cardFromAnchor — ідентичність картки (назва й слаг) із посилання; решту полів
+// дописує newsCards, а карусель сезонного топу інших даних і не має.
 //
 // З href береться ЛИШЕ слаг, а URL будується наново: ворожа сторінка могла б
 // підсунути href на http://127.0.0.1/… — і застосунок сам сходив би туди
@@ -213,28 +212,51 @@ func parseTopSeason(body []byte) ([]provider.TitleCard, error) {
 	return cards, nil
 }
 
-// Новинки (перевірено 2026-08-31): після <h2>Новинки…</h2> ідуть повторювані
-//
-//	<div class="news_2"><div class="title2" title="…"><a href="…">Назва</a></div>…
-//
-// Той самий тайтл трапляється і в карусельному топі, і в новинках, а всередині
-// блоку — двічі (заголовок і постер), тому дедуплікуємо за слагом зі збереженням порядку.
+// Новинки (перевірено 2026-12-21): після <h2>Новинки…</h2> ідуть повторювані
+// div.news_2 — та сама картка, що й у пошуку (див. newsCards).
 func parseFresh(body []byte) ([]provider.TitleCard, error) {
 	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("новинки: розбір HTML: %w: %w", errs.ErrProvider, err)
 	}
+	return newsCards(doc.Find("div.news_2")), nil
+}
+
+// newsCards — картка div.news_2, спільна для новинок головної та пошуку
+// (перевірено 2026-12-21):
+//
+//	<div class="news_2"><div class="title2" title="…"><a href="…">Назва</a></div>
+//	  … <span class="news_link"><a>Додано 28 СУБ 28 ОЗВ (Glass Moon) / …</a></span>
+//	  … <div class="news_2_infa"><dt>Рік виходу аніме:</dt> 2023 <hr>
+//	      <dt>Серій:</dt> 28 з 28 (24 хв.) <hr> <dt>Категорія:</dt><dd>…</dd>
+//	  … <div class="dubsub">D+S</div>  або  <div class="dub">DUB</div>
+//
+// Рейтингу тут немає, а жанри є лише на головній. Той самий тайтл трапляється
+// двічі, тому дедуплікуємо за слагом зі збереженням порядку.
+func newsCards(rows *goquery.Selection) []provider.TitleCard {
 	seen := make(map[string]bool)
 	var cards []provider.TitleCard
-	doc.Find("div.news_2 div.title2 a[href]").Each(func(_ int, link *goquery.Selection) {
-		card, ok := cardFromAnchor(link)
+	rows.Each(func(_ int, row *goquery.Selection) {
+		card, ok := cardFromAnchor(row.Find("div.title2 a[href]").First())
 		if !ok || seen[card.Slug] {
 			return
 		}
 		seen[card.Slug] = true
+		info := row.Find("div.news_2_infa").First()
+		card.Year, _ = strconv.Atoi(fieldAfterLabel(info, "Рік виходу аніме:"))
+		card.Episodes, card.EpAired, card.EpTotal = parseEpisodes(fieldAfterLabel(info, "Серій:"))
+		card.Genres = splitTrimmed(fieldAfterLabel(info, "Категорія:"))
+		card.HasDub, card.HasSub = dubSub(row)
+		card.Studios = parseStudios(row.Find("span.news_link").First().Text())
 		cards = append(cards, card)
 	})
-	return cards, nil
+	return cards
+}
+
+// dubSub — позначка картки: «D+S», «DUB» або «SUB» (клас вузла такий самий).
+func dubSub(card *goquery.Selection) (dub, sub bool) {
+	mark := card.Find("div.dubsub, div.dub, div.sub").First().Text()
+	return strings.Contains(mark, "D"), strings.Contains(mark, "S")
 }
 
 var (
@@ -243,14 +265,10 @@ var (
 	reStudio   = regexp.MustCompile(`\(([^)]+)\)`)
 )
 
-// Структуру сторінки пошуку перевірено 2026-08-31: кожна картка — окремий
+// storyCards — стара видача пошуку (2026-08-31 … 2026-12): кожна картка — окремий
 // article.story з обов'язковим h2[itemprop="name"] a[href]; метадані лежать у
 // сусідніх story_infa, story_c_rate, dubsub і story_link усередині тієї ж картки.
-func parseCards(body []byte) ([]provider.TitleCard, error) {
-	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("пошук: розбір HTML: %w: %w", errs.ErrProvider, err)
-	}
+func storyCards(doc *goquery.Document) []provider.TitleCard {
 	var cards []provider.TitleCard
 	doc.Find(`article.story`).Each(func(_ int, article *goquery.Selection) {
 		card, ok := cardFromAnchor(article.Find(`h2[itemprop="name"] a[href]`).First())
@@ -267,13 +285,11 @@ func parseCards(body []byte) ([]provider.TitleCard, error) {
 			card.Rating, _ = strconv.ParseFloat(strings.ReplaceAll(rating[1], ",", "."), 64)
 			card.Votes, _ = strconv.Atoi(rating[2])
 		}
-		dubsub := article.Find(`div.dubsub`).First().Text()
-		card.HasDub = strings.Contains(dubsub, "D")
-		card.HasSub = strings.Contains(dubsub, "S")
+		card.HasDub, card.HasSub = dubSub(article)
 		card.Studios = parseStudios(article.Find(`span.story_link`).First().Text())
 		cards = append(cards, card)
 	})
-	return cards, nil
+	return cards
 }
 
 // У story_infa, перевіреному 2026-08-31, значення є сусідніми вузлами після
@@ -426,22 +442,22 @@ func parseNamedTitlePage(page []byte, pageURL string) (*goquery.Document, string
 	return doc, name, nil
 }
 
-// Заголовок сторінки тайтлу (перевірено 2026-11-30 на фікстурах title-*.html):
+// Заголовок сторінки тайтлу (перевірено 2026-12-21; до того вузол був h2):
 //
-//	<div class="rcol" …><h2 id-mal="">Фрірен, що проводжає в останню путь (1 сезон)
-//	   <ul class="reset moder">…</ul></h2>
+//	<div class="rcol" …><h1 class="ft-title" id-mal="">Фрірен, що проводжає в останню путь (1 сезон)
+//	   <ul class="reset moder">…</ul></h1>
 //
-// Якір — атрибут id-mal: у розмітці він рівно один, тоді як решта h2 сторінки
-// несе службовий текст («Дивитися … онлайн», «КОМЕНТАРІ»). og:title і <title>
+// Якір — атрибут id-mal, а не тег: у розмітці він рівно один, тоді як решта
+// заголовків сторінки несе службовий текст («Дивитися … онлайн», «КОМЕНТАРІ»). og:title і <title>
 // дали б ту саму назву з хвостом «українською онлайн», який довелося б різати
 // рядковими правилами, — зайва здогадка там, де є чистий вузол. Вкладений
 // <ul class="reset moder"> — кнопки модератора, у назву вони не входять.
 func parseTitleName(doc *goquery.Document) (string, error) {
-	h2 := doc.Find("h2[id-mal]").First()
-	h2.Find("ul").Remove()
-	name := provider.CleanText(h2.Text())
+	heading := doc.Find("[id-mal]").First()
+	heading.Find("ul").Remove()
+	name := provider.CleanText(heading.Text())
 	if name == "" {
-		return "", fmt.Errorf("назва тайтлу: не знайдено h2[id-mal] (сайт змінив розмітку?): %w", errs.ErrProvider)
+		return "", fmt.Errorf("назва тайтлу: не знайдено [id-mal] (сайт змінив розмітку?): %w", errs.ErrProvider)
 	}
 	return name, nil
 }

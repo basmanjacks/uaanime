@@ -3,11 +3,14 @@ package anitube
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/PuerkitoBio/goquery"
 
 	"github.com/basmanjacks/uaanime/internal/errs"
 	"github.com/basmanjacks/uaanime/internal/httpx"
@@ -28,8 +31,21 @@ func TestInfo(t *testing.T) {
 		rating               float64
 		votes                int
 		related              []string
+		next                 string
 		poster               bool
 	}{
+		{
+			file: "title-franchise", name: "Атака титанів: Фінальний сезон",
+			original: "Shingeki no Kyojin: The Final Season", year: 2020, aired: 16, total: 16,
+			genres: []string{"Бойовик", "Війна", "Детектив", "Драма", "Фентезі", "Шьонен"}, rating: 9.3, votes: 864,
+			related: []string{
+				"1759-na-by-proti-titanv", "1917-na-by-proti-titanv-ova", "3168-ataka-titanv-vtrachen-dvchata",
+				"2117-ataka-titanv-ova-2", "2822-ataka-titanv-2", "3229-ataka-titanv-sezon-3",
+				"3386-ataka-titanv-sezon-3-chastina-2",
+				"3911-ataka-titanv-fnalniy-sezon-sezon-4-chastina-2", "4239-ataka-titanv-fnalniy-sezon-sezon-4-chastina-3",
+			},
+			next: "3911-ataka-titanv-fnalniy-sezon-sezon-4-chastina-2", poster: true,
+		},
 		{
 			file: "title-ongoing", name: "Фрірен, що проводжає в останню путь (2 сезон)",
 			original: "Sousou no Frieren 2nd Season", year: 2026, aired: 10, total: 10,
@@ -133,6 +149,13 @@ func TestInfo(t *testing.T) {
 					t.Errorf("неповне посилання франшизи: %+v", item)
 				}
 			}
+			next := ""
+			if info.Next != nil {
+				next = info.Next.Slug
+			}
+			if next != tc.next {
+				t.Errorf("Next = %q, очікував %q", next, tc.next)
+			}
 			if !slices.Equal(related, tc.related) {
 				t.Errorf("Related slugs = %q, очікував %q", related, tc.related)
 			}
@@ -208,6 +231,42 @@ func TestParseTitleEpisodes(t *testing.T) {
 			aired, total := parseTitleEpisodes(tc.text)
 			if aired != tc.aired || total != tc.total {
 				t.Errorf("parseTitleEpisodes(%q) = %d/%d, очікував %d/%d", tc.text, aired, total, tc.aired, tc.total)
+			}
+		})
+	}
+}
+
+// Порядок перегляду: доповнення (afc--ext) не стає «наступним», а після
+// останнього тайтлу основної лінії наступного немає.
+func TestRelatedTitlesNext(t *testing.T) {
+	card := func(class, slug string) string {
+		if slug == "" {
+			return `<div class="afc ` + class + `"><div class="afc-a"><span class="afc-title">Поточний</span></div></div>`
+		}
+		return `<div class="afc ` + class + `"><a class="afc-a" href="https://anitube.in.ua/` + slug + `.html"><span class="afc-title">Т` + slug + `</span></a></div>`
+	}
+	const cur = "afc--main afc--cur"
+	for _, tc := range []struct{ name, cards, want string }{
+		{"доповнення пропускається", card("afc--main", "1-a") + card(cur, "") + card("afc--ext", "2-b") + card("afc--main", "3-c"), "3-c"},
+		{"останній сезон", card("afc--main", "1-a") + card(cur, "") + card("afc--ext", "2-b"), ""},
+		{"поточного у блоці немає", card("afc--main", "1-a"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := goquery.NewDocumentFromReader(strings.NewReader(`<div class="afc-grid">` + tc.cards + `</div>`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			base, err := url.Parse(baseURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, next := relatedTitles(doc, base, "9-current")
+			got := ""
+			if next != nil {
+				got = next.Slug
+			}
+			if got != tc.want {
+				t.Errorf("next = %q, очікував %q", got, tc.want)
 			}
 		})
 	}

@@ -68,7 +68,10 @@ type TitleInfo struct {
 	Rating       float64    `json:"rating,omitempty"`
 	Votes        int        `json:"votes,omitempty"`
 	Related      []TitleRef `json:"related,omitempty"` // інші тайтли франшизи
-	Poster       string     `json:"poster,omitempty"`  // абсолютний HTTPS URL або порожній рядок
+	// Next — наступний тайтл франшизи за порядком перегляду; nil — це останній
+	// або сайт порядку не дає.
+	Next   *TitleRef `json:"next,omitempty"`
+	Poster string    `json:"poster,omitempty"` // абсолютний HTTPS URL або порожній рядок
 }
 
 type Page struct {
@@ -344,6 +347,10 @@ func CleanInfo(info TitleInfo) TitleInfo {
 	info.Related = slices.Clone(info.Related)
 	for i, ref := range info.Related {
 		info.Related[i] = cleanTitleRef(ref)
+	}
+	if info.Next != nil {
+		next := cleanTitleRef(*info.Next)
+		info.Next = &next
 	}
 	return info
 }

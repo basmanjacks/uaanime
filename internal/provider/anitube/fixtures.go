@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,6 +28,7 @@ var canonicalTitles = []struct {
 	{"title-dub-layout", "4304-sudzume-zachinyaye-dver"},                         // фільм, студія→тип→плеєр, ДУБЛЯЖ
 	{"title-flat-ova", "1917-na-by-proti-titanv-ova"},                            // OVA, лише плеєр без рівнів студії/типу
 	{"title-studio-error", "3733-korolvstvo-2-sezon"},                            // «Королівство (2 сезон)»: студія «error» (етап 4.1)
+	{"title-franchise", "3700-ataka-titanv-fnalniy-sezon"},                       // розмітка 2026-12: h1[id-mal], блок франшизи afc-grid
 }
 
 // syntheticTitles — фікстури, складені вручну, а не записані з сайту: стан,
@@ -59,8 +59,23 @@ func fixtureTitles() []struct{ File, Slug string } {
 
 const (
 	searchFixtureQuery = "фрірен"
-	searchPagedQuery   = "аніме"
+	searchPagedQuery   = "сезон"
+	searchEmptyQuery   = "щщщщйцу"
 )
+
+// searchFixtures — сторінки пошуку, що віддаються й записуються. search.html
+// тут немає навмисно: це стара розмітка (article.story) для регресії storyCards,
+// з живого сайту її вже не перезаписати.
+var searchFixtures = []struct {
+	File  string
+	Story string
+	Page  int
+}{
+	{"search-grid.html", searchFixtureQuery, 1},
+	{"search-grid-paged.html", searchPagedQuery, 1},
+	{"search-grid-paged-2.html", searchPagedQuery, 2},
+	{"search-grid-empty.html", searchEmptyQuery, 1},
+}
 
 // FixtureTransport відповідає на запити до anitube.in.ua вмістом testdata-каталогу.
 // Чужі домени пропускає (httpx.ErrSkip).
@@ -76,24 +91,9 @@ func (t fixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	switch {
 	case req.URL.Query().Get("do") == "search":
-		body, err := io.ReadAll(req.Body)
-		if err != nil {
-			return nil, fmt.Errorf("читання запиту пошуку: %w", err)
-		}
-		req.Body = io.NopCloser(bytes.NewReader(body))
-		form, err := url.ParseQuery(string(body))
-		if err != nil {
-			return nil, fmt.Errorf("розбір запиту пошуку: %w", err)
-		}
-		switch form.Get("story") {
-		case searchFixtureQuery:
-			return t.serve("search.html")
-		case searchPagedQuery:
-			switch form.Get("search_start") {
-			case "0", "1":
-				return t.serve("search-paged.html")
-			case "2":
-				return t.serve("search-paged-2.html")
+		for _, sf := range searchFixtures {
+			if req.URL.String() == searchURL(sf.Story, sf.Page) {
+				return t.serve(sf.File)
 			}
 		}
 	case strings.HasSuffix(req.URL.Path, "playlists.php"):
@@ -132,10 +132,6 @@ func (t fixtureTransport) serve(name string) (*http.Response, error) {
 // вручну через make record-fixtures, ніколи в CI.
 func RecordFixtures(ctx context.Context, httpClient *http.Client, dir string) error {
 	c := New(httpClient)
-
-	if err := recordSearchFixture(ctx, c, dir, "search.html", searchFixtureQuery, 0, 1); err != nil {
-		return err
-	}
 
 	for _, ct := range canonicalTitles {
 		if err := recordTitle(ctx, c, dir, ct.File, ct.Slug); err != nil {
@@ -184,11 +180,10 @@ func RecordNewFixtures(ctx context.Context, httpClient *http.Client, dir string)
 }
 
 func recordNewFixtures(ctx context.Context, c *Client, dir string) error {
-	if err := recordSearchFixture(ctx, c, dir, "search-paged.html", searchPagedQuery, 0, 1); err != nil {
-		return err
-	}
-	if err := recordSearchFixture(ctx, c, dir, "search-paged-2.html", searchPagedQuery, 2, 11); err != nil {
-		return err
+	for _, sf := range searchFixtures {
+		if err := recordSearchFixture(ctx, c, dir, sf.File, sf.Story, sf.Page); err != nil {
+			return err
+		}
 	}
 	return recordCatalogFixture(ctx, c, dir, "catalog-fresh.html", baseURL+"/")
 }
@@ -197,13 +192,9 @@ func recordSearchFixture(
 	ctx context.Context,
 	c *Client,
 	dir, file, story string,
-	searchStart, resultFrom int,
+	page int,
 ) error {
-	req, err := searchRequest(ctx, story, searchStart, resultFrom)
-	if err != nil {
-		return fmt.Errorf("запис %s: %w", file, err)
-	}
-	body, err := httpx.Do(c.http, req)
+	body, err := c.get(ctx, searchURL(story, page), baseURL+"/")
 	if err != nil {
 		return fmt.Errorf("запис %s: %w", file, err)
 	}

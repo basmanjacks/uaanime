@@ -47,7 +47,7 @@ func (c *Client) Info(ctx context.Context, ref provider.TitleRef) (provider.Titl
 	}
 	base, _ := url.Parse(baseURL)
 	info.Poster = titlePoster(doc, base)
-	info.Related = relatedTitles(doc, base, ref.Slug)
+	info.Related, info.Next = relatedTitles(doc, base, ref.Slug)
 	return provider.CleanInfo(info), nil
 }
 
@@ -138,33 +138,61 @@ func titlePoster(doc *goquery.Document, base *url.URL) string {
 	return ""
 }
 
-// Перевірено 2026-11-30: посилання обгортає article.news.fran, назва в
-// span.link або, якщо підпису немає, в alt зображення.
-func relatedTitles(doc *goquery.Document, base *url.URL, current string) []provider.TitleRef {
+// relatedTitles — інші тайтли франшизи і наступний за порядком перегляду.
+//
+// Перевірено 2026-12-21: картки div.afc-grid > div.afc стоять у порядку
+// перегляду. afc--main — основна лінія (номер у span.afc-n), afc--ext —
+// доповнення («+»), afc--cur — сам тайтл сторінки, без посилання:
+//
+//	<div class="afc afc--main"><a class="afc-a" href="…"> … <span class="afc-title">
+//
+// Next — перший тайтл основної лінії після поточного: доповнення сайт сам
+// підписує «не обов’язково». Стара розмітка (2026-11-30, article.news.fran)
+// порядку не дає, тому Next там порожній.
+func relatedTitles(doc *goquery.Document, base *url.URL, current string) ([]provider.TitleRef, *provider.TitleRef) {
 	seen := map[string]bool{current: true}
 	var related []provider.TitleRef
-	doc.Find("a[href] > article.news.fran").Each(func(_ int, article *goquery.Selection) {
-		href, _ := article.Parent().Attr("href")
+	add := func(href, name, fallback string) *provider.TitleRef {
 		link := sameHostURL(base, href)
 		if link == nil {
-			return
+			return nil
 		}
 		slug, ok := strings.CutSuffix(strings.TrimPrefix(link.Path, "/"), ".html")
 		if !ok || seen[slug] {
-			return
+			return nil
 		}
 		ref, err := RefFromSlug(slug)
 		if err != nil {
-			return
+			return nil
 		}
-		ref.Name = provider.CleanText(article.Find("span.link").First().Text())
-		if ref.Name == "" {
-			ref.Name, _ = article.Find("img[alt]").First().Attr("alt")
+		if ref.Name = provider.CleanText(name); ref.Name == "" {
+			ref.Name = provider.CleanText(fallback)
 		}
 		seen[slug] = true
 		related = append(related, ref)
+		return &ref
+	}
+
+	var next *provider.TitleRef
+	past := false
+	doc.Find("div.afc-grid div.afc").Each(func(_ int, card *goquery.Selection) {
+		if card.HasClass("afc--cur") {
+			past = true
+			return
+		}
+		href, _ := card.Find("a.afc-a[href]").First().Attr("href")
+		alt, _ := card.Find("img[alt]").First().Attr("alt")
+		ref := add(href, card.Find("span.afc-title").First().Text(), alt)
+		if ref != nil && past && next == nil && card.HasClass("afc--main") {
+			next = ref
+		}
 	})
-	return related
+	doc.Find("a[href] > article.news.fran").Each(func(_ int, article *goquery.Selection) {
+		href, _ := article.Parent().Attr("href")
+		alt, _ := article.Find("img[alt]").First().Attr("alt")
+		add(href, article.Find("span.link").First().Text(), alt)
+	})
+	return related, next
 }
 
 func sameHostURL(base *url.URL, raw string) *url.URL {

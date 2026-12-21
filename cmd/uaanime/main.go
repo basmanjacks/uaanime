@@ -690,7 +690,7 @@ func (a *app) cmdDoctor(ctx context.Context, jsonOut bool) int {
 	info := doctorProviderInfo{ID: a.provider.ID(), Name: a.provider.Name()}
 	checkCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	if _, err := a.provider.Search(checkCtx, "аніме", 1); err != nil {
+	if _, err := a.provider.Search(checkCtx, "сезон", 1); err != nil {
 		info.Message = i18n.ErrorTextWithDebug(err, a.debug)
 	} else {
 		info.Alive = true
