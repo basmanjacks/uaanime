@@ -42,7 +42,7 @@ func ErrorRetryable(err error) bool {
 }
 
 // Коди помилок headless-команд під --json. Частина з них не має сентинела:
-// CodeUsage і CodeInternal ставить сам CLI.
+// CodeUsage, CodeInternal і CodeNothingToContinue ставить сам CLI.
 const (
 	CodeUsage              = "usage"
 	CodeInternal           = "internal"
@@ -55,6 +55,7 @@ const (
 	CodeCancelled          = "cancelled"
 	CodeLayoutConflict     = "layout_conflict"
 	CodeStalled            = "stalled"
+	CodeNothingToContinue  = "nothing_to_continue"
 )
 
 type errorClass struct {

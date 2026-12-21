@@ -160,6 +160,11 @@ func (c *Client) Catalog(ctx context.Context, kind provider.CatalogKind) ([]prov
 	if err != nil {
 		return nil, fmt.Errorf("каталог %q: %w", kind, err)
 	}
+	// Порожнього каталогу на робочій головній не буває: нуль карток означає, що
+	// розмітка змінилася, і мовчазне «нічого немає» сховало б поломку.
+	if len(cards) == 0 {
+		return nil, fmt.Errorf("каталог %q: на головній жодної картки: %w", kind, errs.ErrProvider)
+	}
 	if len(cards) > catalogLimit {
 		cards = cards[:catalogLimit]
 	}

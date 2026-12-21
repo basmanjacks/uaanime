@@ -192,3 +192,15 @@ func restoreTitleRecords[T any](current, before []T, positions []int, wasNil boo
 // InvalidateWatchedUndo expires earlier actions when a player session begins,
 // even if that session leaves persisted title fields unchanged. sync: Engine state.
 func (e *Engine) InvalidateWatchedUndo() { e.watchedUndoEpoch++ }
+
+// Stats — підсумок перегляду за журналом і списками серій із кешу на диску
+// (будь-якої давності, без мережі). sync: читає Lib.
+func (e *Engine) Stats(now time.Time) library.Stats {
+	return e.Lib.Stats(func(t *library.LocalTitle) []provider.Episode {
+		if e.Store == nil || len(t.Sources) == 0 {
+			return nil
+		}
+		episodes, _, _ := e.Store.LoadEpisodes(t.Sources[0])
+		return episodes
+	}, now)
+}

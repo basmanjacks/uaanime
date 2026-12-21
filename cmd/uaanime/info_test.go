@@ -33,7 +33,7 @@ func TestInfoJSON(t *testing.T) {
 	fields := runInfoJSON(t, infoFrierenSlug)
 	keys := keysOf(fields)
 	slices.Sort(keys)
-	wantKeys := []string{"episodes_aired", "episodes_total", "genres", "id", "name", "original_name", "other_seasons", "poster", "rating", "status", "votes", "year"}
+	wantKeys := []string{"episodes_aired", "episodes_total", "genres", "id", "name", "next_season", "original_name", "other_seasons", "poster", "rating", "status", "votes", "year"}
 	if !slices.Equal(keys, wantKeys) {
 		t.Fatalf("поля JSON = %v, очікував %v", keys, wantKeys)
 	}
@@ -97,6 +97,25 @@ func TestInfoOtherFixtures(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestInfoNextSeason(t *testing.T) {
+	cliEnv(t)
+	const id = "3700-ataka-titanv-fnalniy-sezon"
+	const nextID = "anitube:3911-ataka-titanv-fnalniy-sezon-sezon-4-chastina-2"
+	var next *infoSeason
+	mustJSON(t, string(runInfoJSON(t, id)["next_season"]), &next)
+	if next == nil || next.ID != nextID || next.Name == "" {
+		t.Fatalf("next_season = %+v, очікував %s", next, nextID)
+	}
+	code, out, errOut := runCLI(t, "info", id)
+	mustExit(t, 0, code, out, errOut)
+	mustContain(t, "stdout", out, "Далі: "+nextID)
+
+	// Фільм без франшизи: ключ є, значення — null.
+	if got := string(runInfoJSON(t, "4304-sudzume-zachinyaye-dver")["next_season"]); got != "null" {
+		t.Errorf("next_season = %s, очікував null", got)
 	}
 }
 

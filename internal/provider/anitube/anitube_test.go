@@ -286,6 +286,20 @@ func TestCatalogFresh(t *testing.T) {
 	}
 }
 
+// Головна без жодної знайомої картки — зміна розмітки, а не порожній сезон:
+// саме так мовчки зникав би каталог після редизайну.
+func TestCatalogWithoutCardsIsProviderError(t *testing.T) {
+	client := New(httpx.NewClient(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{},
+			Body: io.NopCloser(strings.NewReader("<html><body><main>новий дизайн</main></body></html>"))}, nil
+	})))
+	for _, kind := range []provider.CatalogKind{provider.CatalogTopSeason, provider.CatalogFresh} {
+		if _, err := client.Catalog(t.Context(), kind); !errors.Is(err, errs.ErrProvider) {
+			t.Errorf("Catalog(%s) = %v, очікував ErrProvider", kind, err)
+		}
+	}
+}
+
 func TestCatalogUnknownKindIsProviderError(t *testing.T) {
 	_, err := fixtureClient().Catalog(t.Context(), provider.CatalogKind("нема-такого"))
 	if !errors.Is(err, errs.ErrProvider) {

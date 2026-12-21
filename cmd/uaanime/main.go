@@ -253,8 +253,10 @@ type options struct {
 	quality int
 	// dir — папка призначення для download; порожнє = з налаштувань.
 	dir string
-	// fresh — episodes в обхід кешу метаданих.
+	// fresh — episodes і catalog в обхід кешу метаданих.
 	fresh bool
+	// dub — catalog: лише тайтли з озвученням.
+	dub bool
 	// version — --version: надрукувати версію замість будь-якої команди.
 	version bool
 	// release — явний вибір релізу для download і resolve (--studio, --kind).
@@ -321,6 +323,15 @@ var commands = map[string]command{
 		}
 		return a.cmdPlay(ctx, args[1], ep, opt.dryRun)
 	}},
+	"continue": {minArgs: 1, maxArgs: 1, run: func(a *app, ctx context.Context, _ []string, opt options) int {
+		return a.cmdContinue(ctx, opt.dryRun)
+	}},
+	"catalog": {readOnly: true, minArgs: 2, maxArgs: 2, run: func(a *app, ctx context.Context, args []string, opt options) int {
+		return a.cmdCatalog(ctx, args[1], opt)
+	}},
+	"stats": {readOnly: true, minArgs: 1, maxArgs: 1, run: func(a *app, _ context.Context, _ []string, opt options) int {
+		return a.cmdStats(opt.json)
+	}},
 	// readOnly, хоч команда й пише: пише вона лише в папку завантажень, а не
 	// в каталог даних, тож lease письменника їй не потрібен і вона працює
 	// паралельно з відкритим TUI.
@@ -384,6 +395,8 @@ func run(args []string) (code int) {
 			opt.debug = true
 		case a == "--fresh":
 			opt.fresh = true
+		case a == "--dub":
+			opt.dub = true
 		case a == "--version":
 			opt.version = true
 		case a == "--keep-going":
@@ -468,7 +481,7 @@ func run(args []string) (code int) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	a, err := newApp(cmd.readOnly || (positional[0] == "play" && opt.dryRun))
+	a, err := newApp(cmd.readOnly || (opt.dryRun && (positional[0] == "play" || positional[0] == "continue")))
 	if err != nil {
 		failErr(opt.json, opt.debug, err)
 		return 1
@@ -491,7 +504,7 @@ func usageError(jsonOut bool) int {
 var version = ""
 
 // features — кожен етап дописує в кінець назви доданих можливостей.
-var features = []string{"dry_run_range", "layout_plex", "error_reason", "info", "layout_auto", "download_range", "progress"}
+var features = []string{"dry_run_range", "layout_plex", "error_reason", "info", "layout_auto", "download_range", "progress", "next_season", "continue", "catalog", "stats"}
 
 func buildVersion() string {
 	if version != "" {

@@ -28,7 +28,10 @@ type infoTitle struct {
 	Rating        float64      `json:"rating"`
 	Votes         int          `json:"votes"`
 	OtherSeasons  []infoSeason `json:"other_seasons"`
-	Poster        string       `json:"poster"`
+	// NextSeason — що дивитися після цього тайтлу; null — це останній або сайт
+	// порядку не дає.
+	NextSeason *infoSeason `json:"next_season"`
+	Poster     string      `json:"poster"`
 }
 
 type infoSeason struct {
@@ -68,6 +71,9 @@ func (a *app) cmdInfo(ctx context.Context, id string) int {
 	}
 	for i, related := range info.Related {
 		title.OtherSeasons[i] = infoSeason{ID: titleID(related), Name: related.Name}
+	}
+	if info.Next != nil {
+		title.NextSeason = &infoSeason{ID: titleID(*info.Next), Name: info.Next.Name}
 	}
 	if a.json {
 		return printJSON(title)
@@ -116,6 +122,9 @@ func (t infoTitle) printText() {
 	}
 	for _, season := range t.OtherSeasons {
 		outf("%s\t%s\n", season.ID, season.Name)
+	}
+	if t.NextSeason != nil {
+		outf(i18n.MsgInfoNext+"\n", t.NextSeason.ID, t.NextSeason.Name)
 	}
 	if t.Poster != "" {
 		outf(i18n.MsgInfoPoster+"\n", t.Poster)

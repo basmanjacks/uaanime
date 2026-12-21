@@ -33,6 +33,9 @@ Headless commands — use these to verify your own work, the TUI needs a TTY:
 ./bin/uaanime episodes <title-id> --json
 ./bin/uaanime resolve <title-id> <ep> --json
 ./bin/uaanime play <title-id> <ep> --dry-run
+./bin/uaanime continue --dry-run
+./bin/uaanime catalog fresh --json
+./bin/uaanime stats --json
 ./bin/uaanime doctor --json
 ```
 

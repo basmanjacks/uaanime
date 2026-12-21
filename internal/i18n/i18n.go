@@ -12,6 +12,9 @@ const (
   uaanime episodes <title-id> [--fresh] [--json]
   uaanime resolve <title-id> <серія> [--studio назва] [--kind тип] [--json]
   uaanime play <title-id> <серія> [--dry-run]
+  uaanime continue [--dry-run]         # продовжити останнє з місця зупинки
+  uaanime catalog top-season|fresh [--dub] [--fresh] [--json]
+  uaanime stats [--json]               # скільки й чого переглянуто
   uaanime download <title-id> <серія|N-M> [--studio назва] [--kind тип] [--quality 1080] [--dir шлях] [--layout plex|auto]
                    [--keep-going] [--stall-timeout 10m] [--progress] [--json]
   uaanime download <title-id> <серія|N-M> --dry-run [--studio назва] [--kind тип] [--json]
@@ -55,7 +58,7 @@ const (
 	MsgEpisodeDone              = "Серію %d завершено"
 	MsgProgressSaved            = "Прогрес збережено: %02d:%02d"
 	MsgStudioPinned             = "Студію закріплено за тайтлом: %s"
-	MsgNeedTTY                  = "TUI потребує термінала; headless-команди: search/episodes/resolve/play/download/doctor/export/import/version"
+	MsgNeedTTY                  = "TUI потребує термінала; headless-команди: search/info/episodes/catalog/resolve/play/continue/download/downloads/stats/doctor/export/import/version"
 	MsgImported                 = "Бібліотеку відновлено з бекапа (попередня — library.json.bak)"
 	MsgOffline                  = "немає з'єднання — перевір інтернет"
 	MsgInternalError            = "внутрішня помилка: %v"
@@ -72,6 +75,7 @@ const (
 	MsgInfoEpisodesUnknown = "Серії: %d з ?"
 	MsgInfoGenres          = "Жанри: %s"
 	MsgInfoRating          = "Рейтинг: %g (%d)"
+	MsgInfoNext            = "Далі: %s\t%s"
 	MsgInfoPoster          = "Постер: %s"
 	MsgInfoUnsupported     = "джерело %s не надає відомостей про тайтл: %w"
 
@@ -90,7 +94,9 @@ const (
 	TuiSearchTitle  = "Пошук"
 	TuiPickerTitle  = "Що вмикати для цього тайтла?"
 	TuiContinuePfx  = "%s · серія %d"
-	TuiSearchItem   = "Пошук нового"
+	// TuiNextSeason — рядок у завершеному тайтлі: що дивитися після нього.
+	TuiNextSeason = "Далі: %s"
+	TuiSearchItem = "Пошук нового"
 	// Рулетка: вибір за людину, коли обирати самому вже несила. Порожній стан
 	// каже, що робити далі, — «нема з чого» без поради читається як поломка.
 	TuiRouletteItem  = "Що подивитись?"
