@@ -41,6 +41,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = tea.Batch(cmd, out.pendingUI)
 		out.pendingUI = nil
 	}
+	// Завершеність змінюють і плеєр, і X, і W, і відкриття екрана: одна
+	// перевірка тут замість виклику в кожному з цих місць.
+	if next := out.nextSeasonCmd(); next != nil {
+		cmd = tea.Batch(cmd, next)
+	}
 	return out, guardFilter(cmd, out.filterGen)
 }
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -323,6 +328,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case liveMsg:
 		return m.updateLive(msg)
+
+	case nextSeasonMsg:
+		return m.updateNextSeason(msg)
 
 	case nyaOffMsg:
 		m.nya = false

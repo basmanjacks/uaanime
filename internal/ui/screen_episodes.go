@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 
+	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/basmanjacks/uaanime/internal/i18n"
@@ -14,7 +15,37 @@ import (
 
 func (m *Model) showEpisodes() tea.Cmd {
 	m.setScreen(screenEpisodes)
-	return m.setItems(m.episodeRows(), 0)
+	m.forgetFailedNextSeason()
+	rows := m.episodeRows()
+	return m.setItems(rows, m.focusRow(rows))
+}
+
+// focusRow — рядок, з якого продовжувати: недодивлена серія або перша після
+// останньої переглянутої (той самий ResumeIn, що й у «Продовжити»). У
+// незайманому й у завершеному тайтлі це перший рядок.
+func (m *Model) focusRow(rows []item) int {
+	title := m.eng.Lib.TitleByRef(m.ref)
+	if title == nil {
+		return 0
+	}
+	episodes, _ := m.currentEpisodes()
+	ep, _, ok := m.eng.Lib.ResumeIn(title.ID, episodes)
+	if !ok {
+		return 0
+	}
+	return max(0, slices.IndexFunc(rows, func(it item) bool { return it.payload == payloadEp{num: ep} }))
+}
+
+// rebuildEpisodes перебудовує рядки на місці, лишаючи курсор на тій самій
+// серії. Під фільтром видимі рядки оновить сам список, коли відповість його
+// команда, — там лишається індекс.
+func (m *Model) rebuildEpisodes() tea.Cmd {
+	key, index := m.selectedKey(), m.list.Index()
+	cmd := m.setItems(m.episodeRows(), index)
+	if m.list.FilterState() == list.Unfiltered {
+		m.selectKey(key, index)
+	}
+	return cmd
 }
 
 // episodeRows будує рядки списку серій із m.episodes і прогресу бібліотеки.
@@ -45,7 +76,10 @@ func (m *Model) episodeRows() []item {
 		picks[i] = episodePick{chosen: chosen, ambiguous: len(cands) > 1}
 	}
 	m.epRelease = summarizeReleases(episodes, picks, pin)
-	items := make([]item, 0, len(episodes))
+	items := make([]item, 0, len(episodes)+1)
+	if next, ok := m.nextSeasonRow(); ok {
+		items = append(items, next)
+	}
 	for i, ep := range episodes {
 		it := item{
 			icon:    m.ic.Pending,

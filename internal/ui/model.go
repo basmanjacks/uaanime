@@ -48,6 +48,7 @@ const (
 	screenDownloadQuality
 	screenDownloads
 	screenDownloadDir
+	screenStats
 )
 
 // RemoteInfo — стан веб-пульта після (пере)запуску. Err — фатально: пульт не
@@ -236,6 +237,12 @@ type Model struct {
 	downloads    map[int64]download.Progress
 	savedScratch map[string]map[int][]download.SavedFile
 	quitArmed    bool
+	// restArmed — перше «A» на екрані якості лише показало, скільки це місця.
+	restArmed bool
+
+	// nextSeasons — що дивитися після завершеного тайтлу, за refKey: сторінку
+	// тайтлу питаємо раз на сесію (див. nextSeasonCmd).
+	nextSeasons map[string]nextSeason
 
 	// Налаштування та пульт: cfg — той самий покажчик, що в cmd; remote —
 	// поточна адреса для екрана «Грає» та «Налаштування» ("" = вимкнено).
@@ -312,6 +319,7 @@ func New(eng *playback.Engine, opts Options) Model {
 		fetcher:        fetcher,
 		downloads:      map[int64]download.Progress{},
 		savedScratch:   map[string]map[int][]download.SavedFile{},
+		nextSeasons:    map[string]nextSeason{},
 		cfg:            opts.Cfg,
 		remote:         opts.Remote,
 		opts:           opts,

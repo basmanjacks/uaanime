@@ -52,7 +52,8 @@ func (m *Model) rebuildHome() {
 		item{icon: m.ic.Search, title: i18n.TuiSearchItem, payload: payloadSearch{}},
 		item{icon: m.ic.Spark, title: i18n.TuiRouletteItem, payload: payloadRoulette{}})
 	if len(m.eng.Lib.Progress) > 0 {
-		items = append(items, item{title: i18n.TuiHistoryItem, payload: payloadHistory{}})
+		items = append(items, item{title: i18n.TuiHistoryItem, payload: payloadHistory{}},
+			item{title: i18n.TuiStatsItem, payload: payloadStats{}})
 	}
 	items = append(items, item{title: i18n.TuiDlItem, badge: m.downloadHomeBadge(), payload: payloadDownloads{}})
 	items = append(items, item{icon: m.ic.Settings, title: i18n.TuiSettingsItem, payload: payloadSettings{}})
@@ -88,7 +89,7 @@ func (m *Model) bookmarkRows() []item {
 		left      bool // є що дивитися: переглянуте осідає вниз секції
 		watchedAt time.Time
 	}
-	watchedAt := m.watchedAtByTitle()
+	watchedAt := m.eng.Lib.WatchedAt()
 
 	var rows []row
 	for _, e := range m.eng.Lib.Entries {
@@ -145,59 +146,25 @@ func (m *Model) bookmarkRows() []item {
 	return items
 }
 
-// watchedAtByTitle — коли кожен тайтл дивилися востаннє. Один прохід журналом
-// на побудову домівки: за цим часом сортуються і «Продовжити», і закладки.
-func (m *Model) watchedAtByTitle() map[string]time.Time {
-	at := make(map[string]time.Time, len(m.eng.Lib.Progress))
-	for _, p := range m.eng.Lib.Progress {
-		if p.WatchedAt.After(at[p.TitleID]) {
-			at[p.TitleID] = p.WatchedAt
-		}
-	}
-	return at
-}
-
 // continueRows — до limit тайтлів, які дивилися найсвіжіше, по одному рядку на
 // тайтл: у «Продовжити» цікава наступна серія, а не історія переглядів.
 func (m *Model) continueRows(limit int) []item {
-	watchedAt := m.watchedAtByTitle()
-	ids := make([]string, 0, len(watchedAt))
-	for id := range watchedAt {
-		// Прибраний із бібліотеки тайтл не висить у «Продовжити»:
-		// прогрес лишається в журналі й повернеться разом із тайтлом.
-		if e := m.eng.Lib.EntryLookup(id); e != nil && e.Hidden {
-			continue
-		}
-		ids = append(ids, id)
-	}
-	// ID як другий ключ: обхід мапи випадковий, і без нього тайтли з однаковою
-	// міткою часу мінялися б місцями між кадрами.
-	sort.Slice(ids, func(i, j int) bool {
-		if !watchedAt[ids[i]].Equal(watchedAt[ids[j]]) {
-			return watchedAt[ids[i]].After(watchedAt[ids[j]])
-		}
-		return ids[i] < ids[j]
-	})
-
 	var rows []item
-	for _, id := range ids {
+	for _, t := range m.eng.Lib.RecentTitles() {
 		if len(rows) == limit {
 			break
-		}
-		t := m.titleByID(id)
-		if t == nil || len(t.Sources) == 0 {
-			continue
 		}
 		// Список серій, а не самий журнал: без нього «остання завершена + 1»
 		// пропонувала серію, якої на сайті ще немає.
 		episodes := m.titleEpisodes(t)
-		ep, pos, ok := m.eng.Lib.ResumeIn(id, episodes)
+		ep, pos, ok := m.eng.Lib.ResumeIn(t.ID, episodes)
 		if !ok {
 			continue
 		}
 		it := item{
 			icon:       m.ic.Play,
 			title:      fmt.Sprintf(i18n.TuiContinuePfx, titleName(t), ep),
+			tail:       fmt.Sprintf(i18n.TuiContinuePfx, "", ep),
 			iconAccent: true,
 			payload:    payloadResume{ref: t.Sources[0], ep: ep},
 		}
@@ -206,7 +173,7 @@ func (m *Model) continueRows(limit int) []item {
 		}
 		// У якій озвучці відкриється плеєр — видно ще до Enter. Токен типу
 		// в бейджі живе найдовше при обрізанні; саби без запиту — червоним.
-		pin := m.pinFor(id)
+		pin := m.pinFor(t.ID)
 		if chosen := m.willPlay(episodes, ep, pin); chosen != nil {
 			if it.meta != "" {
 				it.meta += metaSep

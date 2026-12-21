@@ -141,7 +141,7 @@ func (m *Model) setScreen(s screen) {
 // шляху «/» є частиною самого шляху.
 func filteringEnabled(s screen) bool {
 	switch s {
-	case screenHome, screenSettings, screenSettingValue, screenDownloadQuality, screenDownloadDir:
+	case screenHome, screenSettings, screenSettingValue, screenDownloadQuality, screenDownloadDir, screenStats:
 		return false
 	}
 	return true
@@ -281,6 +281,8 @@ func (m *Model) restoreRows(f frame) tea.Cmd {
 	case screenDownloads:
 		m.resetSavedScratch()
 		rows = m.downloadRows()
+	case screenStats:
+		rows = m.statsRows()
 	case screenSearch:
 		m.setDelegate(len(m.cards) > 0)
 		rows = m.searchRows()

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -915,5 +916,68 @@ func TestDownloadBackAndStaleDiscovery(t *testing.T) {
 	mustScreen(t, h.m, screenEpisodes)
 	if len(h.mgr.Snapshot()) != 0 || len(h.m.eng.Lib.Entries) != 0 {
 		t.Fatal("cancelled choice mutated state")
+	}
+}
+
+// «A» на екрані якості: сезон одним рухом, але лише в обраному релізі й лише
+// після другого натискання.
+func TestDownloadRestOfSeason(t *testing.T) {
+	release := make(chan struct{})
+	h := newDownloadModel(t, downloadtest.HLSOptions{Segments: 8})
+	h.srv.BlockSegment(5, release)
+	t.Cleanup(func() { close(release) })
+	h.openEpisodes(t)
+	// Серія 3 вийшла лише в іншої студії — її не можна підмінити мовчки.
+	chosen := provider.Release{Studio: "FANVOXUA", Kind: provider.KindDub}
+	h.m.episodes = []provider.Episode{
+		{Number: 1, Releases: []provider.Release{chosen}},
+		{Number: 2, Releases: []provider.Release{{Studio: "Glass Moon", Kind: provider.KindSub}, chosen}},
+		{Number: 3, Releases: []provider.Release{{Studio: "Glass Moon", Kind: provider.KindSub}, {Studio: "FANVOXUA", Kind: provider.KindSub}}},
+		{Number: 4, Releases: []provider.Release{chosen}},
+	}
+	h.m.episodesRef = h.m.ref
+	selectTestItem(t, &h.m, func(it item) bool { p, ok := it.payload.(payloadEp); return ok && p.num == 1 })
+	h.planRelease(t, chosen.Studio, chosen.Kind)
+	if !hasAction(h.m, "A") {
+		t.Fatal("немає підказки «A»")
+	}
+
+	h.m, _ = pressTestKey(t, h.m, 'A', "A")
+	if len(h.mgr.Snapshot()) != 0 || !strings.Contains(h.m.status, i18n.Episodes(3)) {
+		t.Fatalf("перше A: черга %d, статус %q", len(h.mgr.Snapshot()), h.m.status)
+	}
+	// Інша клавіша скасовує намір: наступне A знову лише питає.
+	h.m, _ = pressTestKey(t, h.m, tea.KeyDown, "")
+	h.m, _ = pressTestKey(t, h.m, tea.KeyUp, "")
+	h.m, _ = pressTestKey(t, h.m, 'A', "A")
+	if len(h.mgr.Snapshot()) != 0 {
+		t.Fatal("A після іншої клавіші поставило в чергу без питання")
+	}
+	h.m, _ = pressTestKey(t, h.m, 'A', "A")
+	mustScreen(t, h.m, screenEpisodes)
+	var eps []int
+	for _, p := range h.mgr.Snapshot() {
+		eps = append(eps, p.Episode)
+		if p.Release != chosen {
+			t.Errorf("серія %d у релізі %+v", p.Episode, p.Release)
+		}
+	}
+	if !slices.Equal(eps, []int{1, 2, 4}) {
+		t.Fatalf("у черзі %v, очікував [1 2 4]", eps)
+	}
+
+	// C прибирає те, що чекає; активне лишається.
+	h.waitState(t, 1, download.StateRunning)
+	h.sync(t)
+	h.m, _ = pressTestKey(t, h.m, tea.KeyEsc, "")
+	h.m, _ = pressTestKey(t, h.m, 'D', "D")
+	mustScreen(t, h.m, screenDownloads)
+	if !hasAction(h.m, "C") {
+		t.Fatal("немає підказки «C»")
+	}
+	h.m, _ = pressTestKey(t, h.m, 'C', "C")
+	left := h.mgr.Snapshot()
+	if len(left) != 1 || left[0].Episode != 1 || left[0].State.Terminal() {
+		t.Fatalf("після очищення черги: %+v", left)
 	}
 }

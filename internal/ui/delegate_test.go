@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"charm.land/bubbles/v2/list"
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
 	"github.com/basmanjacks/uaanime/internal/i18n"
@@ -422,5 +423,23 @@ func TestRenderOneLineWarnBadgeUsesWarnStyle(t *testing.T) {
 				t.Errorf("Render() = %q, містить бейдж чужим стилем %q", got, tc.bad.Render(it.badge))
 			}
 		})
+	}
+}
+
+// Довга назва не має ховати те, заради чого рядок існує: яку серію продовжити.
+func TestRenderKeepsTitleTail(t *testing.T) {
+	const tail = " · серія 16"
+	it := item{title: strings.Repeat("Дуже довга назва ", 6) + tail, tail: tail, badge: "Саб"}
+	m := newTestModel(t)
+	m, _ = updateTestModel(t, m, tea.WindowSizeMsg{Width: 60, Height: 24})
+	_ = m.setItems([]item{it}, 0)
+	var line string
+	for _, l := range strings.Split(ansi.Strip(m.View().Content), "\n") {
+		if strings.Contains(l, "Дуже довга") {
+			line = strings.TrimRight(l, " ")
+		}
+	}
+	if !strings.HasSuffix(line, "…"+tail+badgeGap+"Саб") || lipgloss.Width(line) > 58 {
+		t.Fatalf("рядок = %q", line)
 	}
 }

@@ -13,6 +13,7 @@ import (
 type item struct {
 	icon       string // символ у колонці ліворуч від назви
 	title      string
+	tail       string // кінець title, який обрізання не чіпає («· серія 16»)
 	meta       string // другорядний рядок: студії, час, стан
 	metaParts  []metaPart
 	badge      string // короткий статус праворуч
@@ -70,6 +71,8 @@ func (i item) key() string {
 		return "query:" + payload.q
 	case payloadHistory:
 		return "history"
+	case payloadStats:
+		return "stats"
 	case payloadSettings:
 		return "settings"
 	case payloadSetting:
@@ -111,6 +114,7 @@ type (
 	// payloadQuery — рядок нещодавнього запиту на екрані пошуку.
 	payloadQuery   struct{ q string }
 	payloadHistory struct{}
+	payloadStats   struct{}
 	payloadEp      struct{ num int }
 	payloadStudio  struct {
 		src        provider.Source

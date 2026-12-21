@@ -45,6 +45,8 @@ func (m Model) View() tea.View {
 		title = i18n.TuiBookmarksTitle
 	case screenHistory:
 		title = i18n.TuiHistoryItem
+	case screenStats:
+		title = i18n.TuiStatsTitle
 	case screenSettings:
 		title = i18n.TuiSettingsTitle
 	case screenSettingValue:

@@ -50,7 +50,9 @@ const (
 	TuiDlBadgeCancelled = "скасовано"
 	TuiDlMetaRate       = "%s/с · ~%s"
 	TuiDlHomeBadge      = "%d з %d · %d%%"
-	TuiDlEpisodeRow     = "%s · серія %d"
+	// TuiDlEpisodeRow — номер серії першим: довгу назву обрізає, а в черзі на
+	// сезон рядки відрізняються саме ним.
+	TuiDlEpisodeRow     = "Серія %[2]d · %[1]s"
 	TuiDlPreparing      = "Готую завантаження…"
 	TuiDlQueued         = "Серія %d у черзі · %s"
 	TuiDlSaved          = "Серія %d збережена · %s · %s"

@@ -132,6 +132,11 @@ func (d rowDelegate) Render(w io.Writer, m list.Model, index int, li list.Item) 
 // Підсвітка — тільки на назві: за нею користувач і шукає.
 func (d rowDelegate) title(m list.Model, index int, it item, titleWidth int, style lipgloss.Style) string {
 	t := truncate(it.title, titleWidth)
+	if name, ok := strings.CutSuffix(it.title, it.tail); ok && it.tail != "" && lipgloss.Width(it.title) > titleWidth {
+		if room := titleWidth - lipgloss.Width(it.tail); room > 0 {
+			t = truncate(name, room) + it.tail
+		}
+	}
 	filtered := m.FilterState() == list.Filtering || m.FilterState() == list.FilterApplied
 	if !filtered {
 		return style.Render(t)

@@ -99,6 +99,13 @@ type (
 		plan *download.Plan
 		err  error
 	}
+	// nextSeasonMsg — сторінка завершеного тайтлу прочитана. Пасивне, як і
+	// catalogMsg: додає рядок, але нікуди не веде.
+	nextSeasonMsg struct {
+		ref  provider.TitleRef
+		next *provider.TitleRef
+		err  error
+	}
 	// nyaOffMsg — час кота вийшов; банер повертається до сезонного.
 	nyaOffMsg           struct{}
 	bookmarkBaselineMsg struct {

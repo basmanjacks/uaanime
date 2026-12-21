@@ -7,7 +7,7 @@ import "testing"
 func TestKeymapEveryBindingRunsAndKeysAreUnique(t *testing.T) {
 	screens := []screen{screenHome, screenSearch, screenEpisodes, screenStudio, screenPlaying,
 		screenHistory, screenSettings, screenSettingValue, screenBookmarks,
-		screenDownloadQuality, screenDownloads, screenDownloadDir}
+		screenDownloadQuality, screenDownloads, screenDownloadDir, screenStats}
 	for _, s := range screens {
 		for _, focused := range []bool{false, true} {
 			m := newTestModel(t)

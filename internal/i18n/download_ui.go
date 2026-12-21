@@ -17,7 +17,14 @@ const (
 	// зробити, щоб з'явилось.
 	TuiDlEmpty = "Порожньо · натисни D на серії, щоб зберегти"
 	// TuiDlAlreadyQueued — цей реліз і якість уже в черзі або качаються.
-	TuiDlAlreadyQueued = "Серія %d уже в черзі в цьому перекладі й якості"
+	TuiDlRestAgain      = "A ще раз — додати в чергу"
+	TuiDlRestFree       = "вільно %s"
+	TuiDlRestQueued     = "У черзі: %s · %s"
+	TuiDlRestNone       = "Усі наступні серії вже на диску або в черзі"
+	TuiDlQueueCleared   = "Чергу очищено: %s"
+	TuiActionSaveRest   = "ця й наступні (%d)"
+	TuiActionClearQueue = "очистити чергу"
+	TuiDlAlreadyQueued  = "Серія %d уже в черзі в цьому перекладі й якості"
 	// TuiDlPathInvalid — шлях не абсолютний: відносний шлях означав би різні
 	// папки залежно від того, звідки запустили застосунок.
 	TuiDlPathInvalid = "Потрібен повний шлях, наприклад ~/Movies/uaanime"

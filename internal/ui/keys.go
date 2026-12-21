@@ -68,6 +68,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg, key string) (tea.Model, tea.Cmd) {
 	default:
 		m.quitArmed = false
 	}
+	if key != "a" && key != "A" {
+		m.restArmed = false
+	}
 	if key == "ctrl+c" {
 		return m.requestQuit(true)
 	}
@@ -305,9 +308,9 @@ func (m Model) toggleWatched() (tea.Model, tea.Cmd) {
 	// Пульт показує ті самі позначки, що й список: нова публікація — щоб
 	// телефон не лишився з попереднім станом серії.
 	m.publishPlaylist()
-	// Index(), не GlobalIndex(): рядки перебудовуються ті самі й у тому ж
-	// порядку, тож видима позиція під фільтром не змінюється.
-	return m, m.setItems(m.episodeRows(), m.list.Index())
+	// Рядок «Далі» з'являється й зникає разом із завершенням тайтлу, тож курсор
+	// тримається за серію, а не за індекс.
+	return m, m.rebuildEpisodes()
 }
 
 func maxEpisodeNumber(episodes []provider.Episode) int {
@@ -438,6 +441,11 @@ func (m Model) openSelected() (tea.Model, tea.Cmd) {
 		m.beginNav()
 		m.stack = append(m.stack, m.snapshot())
 		m.showHistory()
+		return m, nil
+	case payloadStats:
+		m.beginNav()
+		m.stack = append(m.stack, m.snapshot())
+		m.showStats()
 		return m, nil
 	case payloadSettings:
 		m, _ = m.openSettings()

@@ -14,6 +14,7 @@ import (
 	"github.com/basmanjacks/uaanime/internal/i18n"
 	"github.com/basmanjacks/uaanime/internal/playback"
 	"github.com/basmanjacks/uaanime/internal/provider"
+	"github.com/basmanjacks/uaanime/internal/store"
 )
 
 // downloadDir — папка завантажень зі знімка конфігу; порожньо, коли конфігу
@@ -277,6 +278,13 @@ func (m Model) enqueueQuality(height int) (tea.Model, tea.Cmd) {
 		m.errText = m.errorText(err)
 		return m, nil
 	}
+	m.leaveQuality()
+	m.setStatus(statusSuccess, fmt.Sprintf(i18n.TuiDlQueued, ep, i18n.Downloads(len(m.downloads))))
+	return m, nil
+}
+
+// leaveQuality — повернення зі списку якостей до серій після постановки в чергу.
+func (m *Model) leaveQuality() {
 	// Знімок оновлюємо ДО повернення: рядки серій перебудовує сам back(), і
 	// бейдж «у черзі» має бути в моделі вже на цей момент.
 	m.applyDownloadSnapshot()
@@ -284,8 +292,120 @@ func (m Model) enqueueQuality(height int) (tea.Model, tea.Cmd) {
 		m.stack = m.stack[:len(m.stack)-1]
 	}
 	m.back()
-	m.setStatus(statusSuccess, fmt.Sprintf(i18n.TuiDlQueued, ep, i18n.Downloads(len(m.downloads))))
+}
+
+// restRelease — серія, яку ще треба завантажити, і її реліз тим рядком, яким
+// його назвав сайт саме для цієї серії.
+type restRelease struct {
+	ep      int
+	release provider.Release
+}
+
+// selectedRest — що поставить у чергу «A» на рядку якості під курсором: обрана
+// серія і всі наступні в тому самому релізі, крім збережених і тих, що вже в
+// черзі. Серії, де цього релізу ще немає, пропускаються: інша студія чи
+// субтитри замість озвучення — це вже не те, що обрали.
+func (m *Model) selectedRest() []restRelease {
+	it, ok := m.list.SelectedItem().(item)
+	if !ok || m.dl == nil {
+		return nil
+	}
+	q, ok := it.payload.(payloadQuality)
+	if !ok {
+		return nil
+	}
+	episodes, _ := m.currentEpisodes()
+	saved := m.savedFor(m.ref)
+	taken := func(ep int) bool {
+		for _, f := range saved[ep] {
+			if f.Known && f.Height == q.height && provider.SameRelease(provider.Release{Studio: f.Studio, Kind: f.Kind}, m.dlRelease) {
+				return true
+			}
+		}
+		for _, job := range m.downloads {
+			if job.Ref.Same(m.ref) && job.Episode == ep && job.RequestedHeight == q.height && !job.State.Terminal() && provider.SameRelease(job.Release, m.dlRelease) {
+				return true
+			}
+		}
+		return false
+	}
+	var rest []restRelease
+	seen := map[int]bool{}
+	for _, ep := range episodes {
+		if ep.Number < m.pendingEp || seen[ep.Number] || taken(ep.Number) {
+			continue
+		}
+		for _, r := range ep.Releases {
+			if provider.SameRelease(r, m.dlRelease) {
+				seen[ep.Number] = true
+				rest = append(rest, restRelease{ep: ep.Number, release: r})
+				break
+			}
+		}
+	}
+	return rest
+}
+
+// enqueueRest — «A»: сезон одним рухом. Перше натискання лише каже, скільки це
+// серій і місця, друге ставить у чергу: двадцять серій — це десяток гігабайтів.
+func (m Model) enqueueRest() (tea.Model, tea.Cmd) {
+	rest := m.selectedRest()
+	if len(rest) == 0 {
+		m.setStatus(statusInfo, i18n.TuiDlRestNone)
+		return m, nil
+	}
+	q := m.list.SelectedItem().(item).payload.(payloadQuality) // selectedRest уже перевірив
+	if !m.restArmed {
+		m.restArmed = true
+		// Серії однієї студії близькі за розміром; точнішої оцінки без запиту
+		// на кожну серію немає, тому сума завжди «~».
+		parts := []string{i18n.Episodes(len(rest))}
+		if q.bytes > 0 {
+			parts = append(parts, qualitySize(q.bytes*int64(len(rest)), false))
+		}
+		if _, _, free := store.ProbeDownloadDir(m.downloadDir()); free > 0 {
+			parts = append(parts, fmt.Sprintf(i18n.TuiDlRestFree, i18n.Bytes(free)))
+		}
+		text := strings.Join(append(parts, i18n.TuiDlRestAgain), metaSep)
+		m.setStatus(statusWarning, text)
+		return m, nil
+	}
+	m.restArmed = false
+	for _, r := range rest {
+		if _, err := m.dl.Enqueue(m.downloadJob(m.ref, r.ep, r.release, q.height)); err != nil {
+			m.errText = m.errorText(err)
+			return m, nil
+		}
+	}
+	m.leaveQuality()
+	m.setStatus(statusSuccess, fmt.Sprintf(i18n.TuiDlRestQueued, i18n.Episodes(len(rest)), i18n.QualityLabel(q.height)))
 	return m, nil
+}
+
+func (m *Model) queuedDownloads() int {
+	n := 0
+	for _, p := range m.downloads {
+		if p.State == download.StateQueued {
+			n++
+		}
+	}
+	return n
+}
+
+// clearDownloadQueue — «C»: прибрати все, що ще не почалося. Активне завдання
+// лишається, його скасовує X.
+func (m Model) clearDownloadQueue() (tea.Model, tea.Cmd) {
+	n := 0
+	for _, p := range m.dl.Snapshot() {
+		if p.State == download.StateQueued && m.dl.Forget(p.ID) {
+			n++
+		}
+	}
+	m.applyDownloadSnapshot()
+	cmd := m.setItems(m.downloadRows(), m.list.Index())
+	m.skipHeaders(1)
+	m.setStatus(statusSuccess, fmt.Sprintf(i18n.TuiDlQueueCleared, i18n.Episodes(n)))
+	return m, cmd
 }
 
 // downloadJob збирає завдання черги. Резолюція відкладена в замикання: URL

@@ -219,13 +219,25 @@ func (m Model) bindings() []binding {
 	case screenStudio:
 		b = []binding{bindEnter(i18n.TuiActionPick), bindEsc(i18n.TuiActionBack), bindHelp()}
 
+	case screenStats:
+		b = []binding{bindEnter(i18n.TuiActionOpen), bindEsc(i18n.TuiActionBack), bindHelp()}
+
 	case screenDownloadQuality:
-		b = []binding{bindEnter(i18n.TuiActionSave), bindEsc(i18n.TuiActionCancel), bindHelp()}
+		rest := len(m.selectedRest())
+		b = []binding{
+			bindEnter(i18n.TuiActionSave),
+			{keys: keys("a", "A"), help: "A", label: fmt.Sprintf(i18n.TuiActionSaveRest, rest),
+				shown: func(Model) bool { return rest > 1 }, run: do(Model.enqueueRest)},
+			bindEsc(i18n.TuiActionCancel),
+			bindHelp(),
+		}
 
 	case screenDownloads:
 		b = []binding{
 			bindEnter(i18n.TuiActionPlay),
 			{keys: keys("x", "X"), help: "X", label: i18n.TuiActionRemove, run: do(Model.removeDownload)},
+			{keys: keys("c", "C"), help: "C", label: i18n.TuiActionClearQueue,
+				shown: func(m Model) bool { return m.queuedDownloads() > 1 }, run: do(Model.clearDownloadQueue)},
 			bindEsc(i18n.TuiActionBack),
 			bindHelp(),
 		}
