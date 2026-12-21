@@ -227,7 +227,7 @@ func (m *Model) refreshTickCmd() tea.Cmd {
 	if m.refreshEvery <= 0 || m.eng == nil || m.eng.Provider == nil || m.eng.Store == nil {
 		return nil
 	}
-	return tea.Tick(m.refreshEvery, func(time.Time) tea.Msg { return refreshTickMsg{} })
+	return tick(m.refreshEvery, func(time.Time) tea.Msg { return refreshTickMsg{} })
 }
 
 // refreshAllCmd — ручне «оновити зараз» з домівки: усі видимі тайтли
@@ -315,7 +315,7 @@ func (m *Model) liveCmd(gen int, delay time.Duration, periodic bool) tea.Cmd {
 	if delay == 0 {
 		return take
 	}
-	return tea.Tick(delay, func(time.Time) tea.Msg { return take() })
+	return tick(delay, func(time.Time) tea.Msg { return take() })
 }
 
 // liveSnapshotCmd — знімок без затримки: старт сесії й кожна клавіша керування

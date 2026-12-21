@@ -54,7 +54,7 @@ func (m *Model) noteEaster(key string) tea.Cmd {
 	for _, seq := range nyaSequences {
 		if strings.HasSuffix(m.easter, seq) {
 			m.nya = true
-			return tea.Tick(nyaDuration, func(time.Time) tea.Msg { return nyaOffMsg{} })
+			return tick(nyaDuration, func(time.Time) tea.Msg { return nyaOffMsg{} })
 		}
 	}
 	return nil

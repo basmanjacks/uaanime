@@ -1,6 +1,8 @@
 package ui
 
 import (
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/basmanjacks/uaanime/internal/download"
 	"github.com/basmanjacks/uaanime/internal/playback"
 	"github.com/basmanjacks/uaanime/internal/player"
@@ -108,3 +110,8 @@ type (
 		err         error
 	}
 )
+
+// tick — єдиний вхід для таймерів екрана. Змінна, а не tea.Tick напряму: тести
+// виконують команди синхронно й чекали б справжні секунди; TestMain стискає
+// час, не міняючи порядку повідомлень.
+var tick = tea.Tick

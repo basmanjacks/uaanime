@@ -35,7 +35,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	out := updated.(Model)
 	if !out.quitting && out.statusKind == statusSuccess && out.statusGen != m.statusGen {
 		gen := out.statusGen
-		cmd = tea.Batch(cmd, tea.Tick(3*time.Second, func(time.Time) tea.Msg { return statusExpiredMsg{gen} }))
+		cmd = tea.Batch(cmd, tick(3*time.Second, func(time.Time) tea.Msg { return statusExpiredMsg{gen} }))
 	}
 	if out.pendingUI != nil {
 		cmd = tea.Batch(cmd, out.pendingUI)

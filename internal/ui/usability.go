@@ -177,7 +177,7 @@ func (m Model) displayPosition() float64 {
 }
 func (m Model) localTickCmd() tea.Cmd {
 	gen := m.liveGen
-	return tea.Tick(time.Second, func(time.Time) tea.Msg { return localTickMsg{gen} })
+	return tick(time.Second, func(time.Time) tea.Msg { return localTickMsg{gen} })
 }
 func (m Model) watchedBefore() (tea.Model, tea.Cmd) {
 	it, ok := m.list.SelectedItem().(item)

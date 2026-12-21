@@ -76,6 +76,8 @@ func newTestModel(t *testing.T) Model {
 	m := New(eng, Options{})
 	// Тести виконують команди синхронно: тік фонового циклу заблокував би їх.
 	m.refreshEvery = 0
+	// Те саме з блиманням віртуального курсора у фільтрі: пів секунди на літеру.
+	m.list.FilterInput.SetVirtualCursor(false)
 	return m
 }
 
