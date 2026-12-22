@@ -831,6 +831,13 @@ func (e *Engine) Run(ctx context.Context, res *Resolved, titleID string) (player
 // він не повинен блокувати або торкатися Lib. Помилка, яка не відновилась
 // до завершення сесії, повертається викликачу. async-safe: без Lib.
 func (e *Engine) RunWithObserver(ctx context.Context, res *Resolved, titleID string, observer func(error)) (player.EndReason, error) {
+	if res.Local {
+		// Поки файл грає, заміна й кошик його не чіпають. Не вдалося позначити
+		// (зник, чужа ФС) — переглядові це не заважає.
+		if held, err := store.ShareFile(res.Stream.URL); err == nil {
+			defer func() { _ = held.Close() }()
+		}
+	}
 	sess, err := e.Player.Start(ctx, res.Stream.URL, res.MediaTitle, res.Stream.Headers, res.StartSec)
 	if err != nil {
 		return player.EndError, fmt.Errorf("%w: %w", errs.ErrPlayerStart, err)

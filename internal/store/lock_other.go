@@ -17,3 +17,11 @@ func Lock(string, error) (io.Closer, error) {
 func LockWriter(string) (io.Closer, error) {
 	return nil, fmt.Errorf("writer locking is supported on Linux and macOS only")
 }
+
+func ShareFile(string) (io.Closer, error) {
+	return nil, fmt.Errorf("file locking is supported on Linux and macOS only")
+}
+
+func ClaimFile(string, error) (io.Closer, error) {
+	return nil, fmt.Errorf("file locking is supported on Linux and macOS only")
+}
