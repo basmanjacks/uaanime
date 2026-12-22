@@ -109,6 +109,11 @@ type Job struct {
 	// теж рахуються. Це не idleTimeout: той рятує одну спробу ретраєм, а цей
 	// зупиняє все завдання.
 	StallTimeout time.Duration
+	// Replace — що робити зі старими файлами серії; нуль — лишити (так ставить
+	// TUI). Без явного Layout заміна бере розкладку старих файлів.
+	Replace ReplaceMode
+	// Probe — додаткова перевірка нового файла перед заміною; nil — без неї.
+	Probe ProbeFunc
 }
 
 // State — стан завдання. Термінальні три: Done, Failed, Cancelled.
@@ -165,6 +170,11 @@ type Progress struct {
 	Err             error
 	// Exact — Total названий сервером, а не оцінений за бітрейтом.
 	Exact bool
+	// Replaced і TrashID — що заміна прибрала і під яким id воно в кошику.
+	// ReplaceErr — нову версію збережено, а старі прибрати не вдалося.
+	Replaced   []string
+	TrashID    string
+	ReplaceErr error
 }
 
 // run виконує одне завдання від резолюції до перейменування .part у фінальний
@@ -259,6 +269,17 @@ func download(ctx context.Context, f *httpx.Fetcher, j Job, p *Progress, report 
 	defer func() { _ = lock.Close() }()
 
 	layout := j.Layout.norm()
+	switch {
+	case j.Replace != ReplaceNone && j.Layout == "":
+		layout, err = replaceLayout(j.Dir, j.Ref, j.Episode)
+		if err != nil {
+			return err
+		}
+	case j.Replace != ReplaceNone:
+		if err := migrationIdle(j.Dir); err != nil {
+			return err
+		}
+	}
 	if layout == LayoutAuto {
 		layout, err = AutoLayout(j.Dir, j.Ref)
 		if err != nil {
@@ -300,6 +321,10 @@ func download(ctx context.Context, f *httpx.Fetcher, j Job, p *Progress, report 
 		Studio:   tgt.Studio,
 		Kind:     tgt.Kind,
 		Height:   q.Height,
+	}
+
+	if j.Replace != ReplaceNone {
+		return replace(ctx, f, j, replacement{plan, q, folder, final, sc, layout, parts.Season}, p, report, watch)
 	}
 
 	// Метадані визначають варіант навіть після перейменування тайтлу/файла.
@@ -349,8 +374,26 @@ func download(ctx context.Context, f *httpx.Fetcher, j Job, p *Progress, report 
 		return diskError(folder, err)
 	}
 
+	if err := fill(ctx, f, plan, q, part, p, report, watch); err != nil {
+		return err
+	}
+	// Sidecar раніше за медіа: файл без паспорта застосунок ще підхопить за
+	// іменем, а паспорт без файла — сміття, яке нікому не заважає.
+	if err := WriteSidecar(final, sc); err != nil {
+		return err
+	}
+	if err := os.Rename(part.Name(), final); err != nil {
+		return diskError(final, err)
+	}
+	published = true
+	return nil
+}
+
+// fill переливає обрану якість у part і доводить її до диска. part закрито.
+func fill(ctx context.Context, f *httpx.Fetcher, plan *Plan, q Quality, part *os.File, p *Progress, report func(Progress), watch *stallWatch) error {
 	t := &transfer{f: f, part: part, bw: bufio.NewWriterSize(part, writeBuffer), p: p, report: report, watch: watch}
 	t.lastAt = time.Now()
+	var err error
 	if plan.Kind == KindHLS {
 		err = t.hls(ctx, q)
 	} else {
@@ -371,15 +414,6 @@ func download(ctx context.Context, f *httpx.Fetcher, j Job, p *Progress, report 
 	if err := part.Close(); err != nil {
 		return diskError(part.Name(), err)
 	}
-	// Sidecar раніше за медіа: файл без паспорта застосунок ще підхопить за
-	// іменем, а паспорт без файла — сміття, яке нікому не заважає.
-	if err := WriteSidecar(final, sc); err != nil {
-		return err
-	}
-	if err := os.Rename(part.Name(), final); err != nil {
-		return diskError(final, err)
-	}
-	published = true
 	return nil
 }
 
@@ -461,9 +495,11 @@ func checkSpace(folder string, want int64) error {
 // sweepOrphans прибирає ВЛАСНІ незавершені файли цієї ж серії, старші за добу.
 // Лише свій шаблон і лише старі: у папці тайтлу лежать файли користувача, і
 // прибиральник, що чіпає чуже, гірший за сміття.
-func sweepOrphans(final string) {
-	folder := filepath.Dir(final)
-	prefix := filepath.Base(final) + "."
+func sweepOrphans(final string) { sweepParts(filepath.Dir(final), filepath.Base(final)+".") }
+
+// sweepParts прибирає старі .part із цим префіксом. Порожній префікс — лише для
+// службової теки заміни: там усі .part наші.
+func sweepParts(folder, prefix string) {
 	ents, err := os.ReadDir(folder)
 	if err != nil {
 		return
@@ -940,6 +976,8 @@ func diskError(path string, err error) error {
 		return fmt.Errorf("%s: %w", path, errs.ErrDiskFull)
 	case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EROFS), errors.Is(err, os.ErrPermission):
 		return fmt.Errorf("%s: %w", path, errs.ErrNoWriteAccess)
+	case errors.Is(err, syscall.EXDEV):
+		return fmt.Errorf("%s: %w", path, errs.ErrOtherFilesystem)
 	}
 	return fmt.Errorf("%s: %w", path, err)
 }

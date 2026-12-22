@@ -43,6 +43,7 @@ func TestReasonOf(t *testing.T) {
 		{"класифіковане дерево", WithClass(ErrOffline, errors.Join(limited, blocked)), ReasonRateLimited, 2 * time.Minute},
 		{"збій сайту перед блокуванням", errors.Join(down, blocked), ReasonSiteDown, 2 * time.Minute},
 		{"блокування після тайм-ауту", errors.Join(timeout, blocked), ReasonBlocked, 2 * time.Minute},
+		{"серію дивляться", fmt.Errorf("заміна: %w", ErrPlaying), ReasonPlaying, 0},
 		{"невідома причина із затримкою", &SiteError{Reason: ReasonUnknown, RetryAfter: time.Second, Err: ErrProvider}, ReasonUnknown, time.Second},
 	}
 	for _, tt := range tests {

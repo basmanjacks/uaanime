@@ -56,6 +56,16 @@ const (
 	CodeLayoutConflict     = "layout_conflict"
 	CodeStalled            = "stalled"
 	CodeNothingToContinue  = "nothing_to_continue"
+	CodePlaying            = "playing"
+	CodeOtherFilesystem    = "other_filesystem"
+	CodeFileDamaged        = "file_damaged"
+	CodeDurationMismatch   = "duration_mismatch"
+	CodeVoiceLoss          = "voice_loss"
+	CodeNoBetterQuality    = "no_better_quality"
+	CodeNotNeeded          = "not_needed"
+	CodeTrashMissing       = "trash_missing"
+	CodeTrashDamaged       = "trash_damaged"
+	CodeRestoreConflict    = "restore_conflict"
 )
 
 type errorClass struct {
@@ -88,6 +98,16 @@ var errorClasses = []errorClass{
 	{errs.ErrReleaseUnavailable, CodeReleaseUnavailable, MsgReleaseUnavailable, false},
 	{errs.ErrQualityMissing, CodeQualityMissing, MsgQualityMissing, false},
 	{errs.ErrLayoutConflict, CodeLayoutConflict, MsgLayoutConflict, false},
+	{errs.ErrPlaying, CodePlaying, MsgEpisodePlaying, true},
+	{errs.ErrOtherFilesystem, CodeOtherFilesystem, MsgOtherFilesystem, false},
+	{errs.ErrFileDamaged, CodeFileDamaged, MsgFileDamaged, true},
+	{errs.ErrDurationMismatch, CodeDurationMismatch, MsgDurationMismatch, false},
+	{errs.ErrVoiceLoss, CodeVoiceLoss, MsgVoiceLoss, false},
+	{errs.ErrNoBetterQuality, CodeNoBetterQuality, MsgNoBetterQuality, false},
+	{errs.ErrNotNeeded, CodeNotNeeded, MsgNotNeeded, false},
+	{errs.ErrTrashMissing, CodeTrashMissing, MsgTrashMissing, false},
+	{errs.ErrTrashDamaged, CodeTrashDamaged, MsgTrashDamaged, false},
+	{errs.ErrRestoreConflict, CodeRestoreConflict, MsgRestoreConflict, false},
 	{errs.ErrProvider, CodeProvider, MsgSourceUnavailable, false},
 }
 

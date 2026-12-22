@@ -16,15 +16,26 @@ const (
   uaanime catalog top-season|fresh [--dub] [--fresh] [--json]
   uaanime stats [--json]               # скільки й чого переглянуто
   uaanime download <title-id> <серія|N-M> [--studio назва] [--kind тип] [--quality 1080] [--dir шлях] [--layout plex|auto]
-                   [--keep-going] [--stall-timeout 10m] [--progress] [--json]
+                   [--replace] [--keep-going] [--stall-timeout 10m] [--progress] [--json]
   uaanime download <title-id> <серія|N-M> --dry-run [--studio назва] [--kind тип] [--json]
+  uaanime upgrade <title-id> [серія|N-M] --kind voiced|dub|voiceover [--studio назва] [--quality 1080]
+                   # субтитри на диску → озвучення
+  uaanime upgrade <title-id> [серія|N-M] --quality 1080  # той самий реліз у вищій якості
+                   [--dir шлях] [--dry-run] [--keep-going] [--stall-timeout 10m] [--progress] [--json]
   uaanime downloads [--dir шлях] [--json]  # що вже збережено на диску
+  uaanime remove <title-id> <серія|N-M> [--dir шлях] [--dry-run] [--json]  # збережене — у кошик
+  uaanime trash list [--dir шлях] [--json]
+  uaanime trash restore <id> [--dir шлях] [--dry-run] [--json]
+  uaanime trash purge [<id>|--expired [--replaced-limit 10]] [--dir шлях] [--dry-run] [--json]
+                   # видалити назавжди; без id — весь кошик
   uaanime doctor [--json]
   uaanime export > backup.json
   uaanime import backup.json
   uaanime version [--json]             # або --version
   --kind dub|voiceover|sub|voiced      # voiced — будь-яке озвучення, без субтитрів
   --layout default|plex|auto           # plex — <Назва>/Season NN/<Назва> - S01E05 - …
+  --replace                            # старі файли цієї серії — у кошик, коли нова вже на диску
+  --expired                            # старше за 7 днів і замінені копії понад --replaced-limit ГіБ (0 — без межі)
   --keep-going                         # діапазон: не зупинятися на серії, що не вдалася
   --stall-timeout 10m                  # помилка stalled, якщо стільки не прийшло жодного байта; 0 — вимкнути
   --progress                           # download: JSON-рядки прогресу на stderr
@@ -41,7 +52,7 @@ const (
 	MsgNoStream           = "для серії не знайдено відео"
 	MsgReleaseUnavailable = "запитаного релізу для серії немає або він зараз недоступний"
 	MsgQualityMissing     = "запитаної якості в релізі немає"
-	MsgLayoutConflict     = "Тайтл лежить на диску в кількох теках або розкладках, чи триває перенесення тек — нічого не завантажено"
+	MsgLayoutConflict     = "Тайтл лежить на диску в кількох теках або розкладках, чи триває перенесення тек — нічого не змінено"
 	// MsgEpisodeReleaseUnplayable — реліз у текстовому виводі `episodes`, для
 	// якого немає жодного екстрактора: студія, тип.
 	MsgEpisodeReleaseUnplayable = "%s (%s, хост не підтримується)"
@@ -58,7 +69,7 @@ const (
 	MsgEpisodeDone              = "Серію %d завершено"
 	MsgProgressSaved            = "Прогрес збережено: %02d:%02d"
 	MsgStudioPinned             = "Студію закріплено за тайтлом: %s"
-	MsgNeedTTY                  = "TUI потребує термінала; headless-команди: search/info/episodes/catalog/resolve/play/continue/download/downloads/stats/doctor/export/import/version"
+	MsgNeedTTY                  = "TUI потребує термінала; headless-команди: search/info/episodes/catalog/resolve/play/continue/download/upgrade/downloads/remove/trash/stats/doctor/export/import/version"
 	MsgImported                 = "Бібліотеку відновлено з бекапа (попередня — library.json.bak)"
 	MsgOffline                  = "немає з'єднання — перевір інтернет"
 	MsgInternalError            = "внутрішня помилка: %v"

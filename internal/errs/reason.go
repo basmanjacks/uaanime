@@ -1,8 +1,11 @@
 package errs
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
-// Reason — машинозчитувана причина збою сайту каталогу.
+// Reason — машинозчитувана причина збою: відповідь сайту каталогу або ReasonPlaying.
 type Reason string
 
 const (
@@ -10,7 +13,9 @@ const (
 	ReasonSiteDown    Reason = "site_down"
 	ReasonBlocked     Reason = "blocked"
 	ReasonTimeout     Reason = "timeout"
-	ReasonUnknown     Reason = "unknown"
+	// ReasonPlaying — не про сайт: серію саме дивляться (ErrPlaying).
+	ReasonPlaying Reason = "playing"
+	ReasonUnknown Reason = "unknown"
 )
 
 // ReasonForStatus визначає причину збою за кодом відповіді сайту.
@@ -62,6 +67,9 @@ func ReasonOf(err error) (Reason, time.Duration) {
 		}
 	}
 	visit(err)
+	if reason == ReasonUnknown && errors.Is(err, ErrPlaying) {
+		reason = ReasonPlaying
+	}
 	return reason, delay
 }
 
