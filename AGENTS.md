@@ -36,6 +36,8 @@ Headless commands — use these to verify your own work, the TUI needs a TTY:
 ./bin/uaanime continue --dry-run
 ./bin/uaanime catalog fresh --json
 ./bin/uaanime stats --json
+./bin/uaanime upgrade <title-id> --kind voiced --dir <tmp> --dry-run --json
+./bin/uaanime trash list --dir <tmp> --json
 ./bin/uaanime doctor --json
 ```
 

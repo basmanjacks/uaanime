@@ -186,6 +186,8 @@ var (
 	// newLive — той самий шов для вікна в сесію: наскрізний сценарій має
 	// дотягнутися до Live рівно так, як це робить пульт зі своєї горутини.
 	newLive = func() *playback.Live { return &playback.Live{} }
+	// mediaProbe — додаткова перевірка файла перед заміною (ffprobe, якщо є).
+	mediaProbe = download.FFProbe
 )
 
 // newAppWith збирає застосунок поверх заданого транспорту (nil — мережа).
@@ -271,6 +273,15 @@ type options struct {
 	// false) діє downloadStallTimeout, явний 0 — вимкнено.
 	stallTimeout time.Duration
 	stallSet     bool
+	// replace — download: старі файли серії йдуть у кошик.
+	replace bool
+	// expired і replacedLimit (ГіБ; -1 — прапорця не було) — trash purge.
+	expired       bool
+	replacedLimit int
+	// used — імена всіх заданих прапорців. Команди, що переносять чи видаляють
+	// файли, відмовляють на незнайомому: проігнорований --dry-run став би
+	// справжньою дією.
+	used []string
 }
 
 // command — одна headless-команда. args завжди починається з імені команди,
@@ -282,6 +293,9 @@ type command struct {
 	run     func(a *app, ctx context.Context, args []string, opt options) int
 	// readOnly — команду можна запускати під час відтворення (див. newAppWith).
 	readOnly bool
+	// flags — прапорці, які команда розуміє (крім --json і --debug); nil — не
+	// перевіряти, як у старих команд.
+	flags []string
 }
 
 // Таблиця — єдине джерело правди про арність команд: раніше вона жила
@@ -358,6 +372,21 @@ var commands = map[string]command{
 		}
 		return a.cmdDownload(args[1], first, last, true, opt)
 	}},
+	// Команди нижче теж readOnly з тієї самої причини, що й download: вони
+	// міняють папку завантажень, а не каталог даних.
+	"upgrade": {readOnly: true, minArgs: 2, maxArgs: 3,
+		flags: []string{"--dir", "--kind", "--studio", "--quality", "--dry-run", "--keep-going", "--progress", "--stall-timeout"},
+		run: func(a *app, _ context.Context, args []string, opt options) int {
+			return a.cmdUpgrade(args[1:], opt)
+		}},
+	"remove": {readOnly: true, minArgs: 3, maxArgs: 3, flags: []string{"--dir", "--dry-run"},
+		run: func(a *app, _ context.Context, args []string, opt options) int {
+			return a.cmdRemove(args[1], args[2], opt)
+		}},
+	"trash": {readOnly: true, minArgs: 2, maxArgs: 3, flags: []string{"--dir", "--dry-run", "--expired", "--replaced-limit"},
+		run: func(a *app, _ context.Context, args []string, opt options) int {
+			return a.cmdTrash(args[1:], opt)
+		}},
 	"downloads": {readOnly: true, minArgs: 1, maxArgs: 1, run: func(a *app, _ context.Context, _ []string, opt options) int {
 		return a.cmdDownloads(opt)
 	}},
@@ -380,12 +409,17 @@ func run(args []string) (code int) {
 	// --json шукається заздалегідь: помилка вжитку в прапорці перед ним теж
 	// має прийти JSON-рядком.
 	opt.json = slices.Contains(args, "--json")
+	opt.replacedLimit = -1
 	var positional []string
 	// Індексний цикл, а не range: --quality і --dir приймають значення як
 	// окремим аргументом, так і через `=`. Невідомі --x лишаються позиційними,
 	// як і раніше, — про них скаже таблиця команд.
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if strings.HasPrefix(a, "--") {
+			name, _, _ := strings.Cut(a, "=")
+			opt.used = append(opt.used, name)
+		}
 		switch {
 		case a == "--json":
 			opt.json = true
@@ -403,6 +437,20 @@ func run(args []string) (code int) {
 			opt.keepGoing = true
 		case a == "--progress":
 			opt.progress = true
+		case a == "--replace":
+			opt.replace = true
+		case a == "--expired":
+			opt.expired = true
+		case isFlag(a, "--replaced-limit"):
+			v, ok := flagValue(args, &i, "--replaced-limit")
+			if !ok {
+				return usageError(opt.json)
+			}
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 || n > maxReplacedLimit {
+				return usageError(opt.json)
+			}
+			opt.replacedLimit = n
 		case isFlag(a, "--stall-timeout"):
 			v, ok := flagValue(args, &i, "--stall-timeout")
 			if !ok {
@@ -478,6 +526,13 @@ func run(args []string) (code int) {
 	if !ok || len(positional) < cmd.minArgs || (cmd.maxArgs > 0 && len(positional) > cmd.maxArgs) {
 		return usageError(opt.json)
 	}
+	if cmd.flags != nil {
+		for _, name := range opt.used {
+			if name != "--json" && name != "--debug" && !slices.Contains(cmd.flags, name) {
+				return usageError(opt.json)
+			}
+		}
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -504,7 +559,7 @@ func usageError(jsonOut bool) int {
 var version = ""
 
 // features — кожен етап дописує в кінець назви доданих можливостей.
-var features = []string{"dry_run_range", "layout_plex", "error_reason", "info", "layout_auto", "download_range", "progress", "next_season", "continue", "catalog", "stats"}
+var features = []string{"dry_run_range", "layout_plex", "error_reason", "info", "layout_auto", "download_range", "progress", "next_season", "continue", "catalog", "stats", "trash", "remove", "replace", "upgrade"}
 
 func buildVersion() string {
 	if version != "" {

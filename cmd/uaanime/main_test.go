@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/basmanjacks/uaanime/internal/download"
 	"github.com/basmanjacks/uaanime/internal/i18n"
 	"github.com/basmanjacks/uaanime/internal/playback"
 	"github.com/basmanjacks/uaanime/internal/provider"
@@ -71,6 +72,10 @@ func cliEnv(t *testing.T) string {
 	t.Setenv("UAANIME_FIXTURES", "1")
 	dir := t.TempDir()
 	t.Setenv("UAANIME_DATA_DIR", dir)
+	// Стенд віддає не справжнє відео: ffprobe з машини розробника його забракував би.
+	savedProbe := mediaProbe
+	mediaProbe = func() download.ProbeFunc { return nil }
+	t.Cleanup(func() { mediaProbe = savedProbe })
 	return dir
 }
 

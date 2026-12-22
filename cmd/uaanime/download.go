@@ -36,6 +36,71 @@ type downloadResult struct {
 	Episode int           `json:"episode"`
 	Studio  string        `json:"studio"`
 	Kind    provider.Kind `json:"kind"`
+
+	// replace — серію зберігали із заміною; тоді вивід доповнює replaceResult.
+	replace    bool
+	replaced   []string
+	trashID    string
+	replaceErr error
+}
+
+// replaceResult — вивід download --replace і upgrade: звичайні поля плюс що
+// пішло в кошик. Без заміни цих ключів немає — старий вивід не змінюється.
+type replaceResult struct {
+	downloadResult
+	Replaced []string `json:"replaced"`
+	TrashID  string   `json:"trash_id"`
+	// ReplaceError — нову версію збережено, а стара лишилася поруч.
+	ReplaceError *jsonErrorBody `json:"replace_error,omitempty"`
+}
+
+// printSaved друкує збережену серію: об'єктом, рядком пакета чи текстом. Код 1 —
+// коли стару версію прибрати не вдалося.
+func (a *app) printSaved(res downloadResult, line bool) int {
+	code := 0
+	var out any = res
+	if res.replace {
+		full := replaceResult{downloadResult: res, Replaced: append([]string{}, res.replaced...), TrashID: res.trashID}
+		if res.replaceErr != nil {
+			body := errorBody(res.replaceErr, a.debug)
+			full.ReplaceError = &body
+			code = 1
+		}
+		out = full
+	}
+	if a.json {
+		if line {
+			return max(code, printJSONLine(out))
+		}
+		return max(code, printJSON(out))
+	}
+	outf(i18n.MsgDownloadDone+"\n", res.Path)
+	if len(res.replaced) > 0 {
+		outf(i18n.MsgReplaced+"\n", len(res.replaced), res.trashID)
+	}
+	if res.replaceErr != nil {
+		errf(i18n.MsgReplaceFailed+"\n", i18n.ErrorTextWithDebug(res.replaceErr, a.debug))
+	}
+	return code
+}
+
+// episodeRequest — що взяти для однієї серії і що зробити зі старими файлами.
+type episodeRequest struct {
+	filter  playback.ReleaseFilter
+	release provider.Release
+	quality int
+	// upTo — quality не точна, а стеля: береться найвища не вище за неї.
+	upTo bool
+	mode download.ReplaceMode
+}
+
+// request — запит команди download: однаковий для всіх серій.
+func (s *downloadSession) request() episodeRequest {
+	req := episodeRequest{filter: s.opt.release, quality: s.opt.quality}
+	if s.opt.replace {
+		req.mode = download.ReplaceEpisode
+	}
+	return req
 }
 
 // planTimeout — скільки чекаємо на резолюцію з планом при перевірці --quality.
@@ -68,6 +133,7 @@ type downloadSession struct {
 	opt      options
 	stall    time.Duration
 	progress *progressReporter
+	probe    download.ProbeFunc
 }
 
 // cmdDownload зберігає серію (або діапазон first..last) на диск. Власний
@@ -86,16 +152,17 @@ func (a *app) cmdDownload(id string, first, last int, isRange bool, opt options)
 	if isRange {
 		return a.downloadRange(s, first, last)
 	}
-	res, err := a.downloadEpisode(s, first)
+	return a.downloadSingle(s, first, s.request())
+}
+
+// downloadSingle — одна серія: об'єкт на stdout або помилка на stderr.
+func (a *app) downloadSingle(s *downloadSession, ep int, req episodeRequest) int {
+	res, err := a.downloadEpisode(s, ep, req)
 	if err != nil {
 		a.printCommandError(err)
 		return 1
 	}
-	if a.json {
-		return printJSON(res)
-	}
-	outf(i18n.MsgDownloadDone+"\n", res.Path)
-	return 0
+	return a.printSaved(res, false)
 }
 
 // newDownloadSession — пролог команди. nil означає, що помилку вже надруковано
@@ -115,6 +182,11 @@ func (a *app) newDownloadSession(sigCtx context.Context, id string, isRange bool
 			a.printCommandError(err)
 			return nil, 1
 		}
+	}
+	if opt.replace {
+		// Замінюємо те, що вже має назву на диску: збій сайту чи нова назва на
+		// ньому не мають перейменовувати серії посеред сезону.
+		ref.Name = download.Index(dir)[download.RefKey(ref)].Ref.Name
 	}
 	// Назва потрібна до зняття підказок, а Info доповнює marker тим самим запитом.
 	meta := download.MarkerMeta(dir, ref)
@@ -173,6 +245,7 @@ func (a *app) newDownloadSession(sigCtx context.Context, id string, isRange bool
 		opt:      opt,
 		stall:    stall,
 		progress: newProgressReporter(opt.progress),
+		probe:    mediaProbe(),
 	}, 0
 }
 
@@ -180,7 +253,62 @@ func (a *app) newDownloadSession(sigCtx context.Context, id string, isRange bool
 // друкує, крім прогресу: результат чи помилку показує викликач. Підказки
 // знімаються з Lib тут, послідовно (правило 10), а потоки резолвляться перед
 // самим завданням цієї серії — URL потоків не кешуються (правило 5).
-func (a *app) downloadEpisode(s *downloadSession, ep int) (downloadResult, error) {
+func (a *app) downloadEpisode(s *downloadSession, ep int, req episodeRequest) (downloadResult, error) {
+	if req.mode != download.ReplaceNone {
+		if err := download.CheckReplace(s.dir, s.ref, ep); err != nil {
+			return downloadResult{}, err
+		}
+	}
+	hints, resolve, err := s.selectRelease(ep, req)
+	if err != nil {
+		return downloadResult{}, err
+	}
+	quality := req.quality
+	switch {
+	case req.upTo:
+		if quality, err = bestQuality(s.ctx, s.f, resolve, req.quality); err != nil {
+			return downloadResult{}, err
+		}
+		if err := s.wouldReplace(ep, req.mode, hints.Release, quality); err != nil {
+			return downloadResult{}, err
+		}
+	case quality > 0:
+		if err := checkQuality(s.ctx, s.f, resolve, quality); err != nil {
+			return downloadResult{}, err
+		}
+	}
+
+	jobID, err := s.mgr.Enqueue(download.Job{
+		Ref:          s.ref,
+		Episode:      ep,
+		Release:      hints.Release,
+		Height:       quality,
+		Dir:          s.dir,
+		Layout:       s.opt.layout,
+		Meta:         s.meta,
+		Resolve:      resolve,
+		StallTimeout: s.stall,
+		Replace:      req.mode,
+		Probe:        s.probe,
+	})
+	if err != nil {
+		return downloadResult{}, err
+	}
+	res, err := a.watchDownload(s.ctx, s.mgr, jobID, s.progress)
+	res.replace = req.mode != download.ReplaceNone
+	return res, err
+}
+
+// wouldReplace — помилка, якщо серію, збережену як release у height, немає на
+// що міняти.
+func (s *downloadSession) wouldReplace(ep int, mode download.ReplaceMode, release provider.Release, height int) error {
+	_, err := download.ReplaceTargets(s.dir, s.ref, mode, download.Sidecar{Episode: ep, Studio: release.Studio, Kind: release.Kind, Height: height})
+	return err
+}
+
+// selectRelease обирає реліз серії й повертає підказки з ним і резолюцію, яка
+// щоразу шукає свіжі потоки саме цього релізу.
+func (s *downloadSession) selectRelease(ep int, req episodeRequest) (playback.Hints, download.ResolveFunc, error) {
 	eng, ref := s.eng, s.ref
 	hints := eng.ResolveHints(ref, ep)
 	// NoLocal: завантажувач іде по потоки навіть тоді, коли серія вже лежить
@@ -188,14 +316,15 @@ func (a *app) downloadEpisode(s *downloadSession, ep int) (downloadResult, error
 	hints.NoLocal = true
 	// --studio/--kind звужують вибір; без них — чинний Pick. Фільтр лишається
 	// й для резолюції в черзі: мертвий запитаний реліз — release_unavailable.
-	hints.Filter = s.opt.release
+	hints.Filter = req.filter
+	hints.Release = req.release
 	// Автоматичний вибір завершується до черги. Далі свіжі потоки шукаються
 	// лише для цієї пари, незалежно від змін переваг і працездатності хостів.
 	selectCtx, cancelSelect := context.WithTimeout(s.ctx, planTimeout)
 	selected, err := eng.ResolveWith(selectCtx, ref, ep, hints, nil)
 	cancelSelect()
 	if err != nil {
-		return downloadResult{}, err
+		return hints, nil, err
 	}
 	hints.Release = provider.Release{Studio: selected.Source.Studio, Kind: selected.Source.Kind}
 	resolve := func(ctx context.Context) (download.Target, error) {
@@ -212,27 +341,7 @@ func (a *app) downloadEpisode(s *downloadSession, ep int) (downloadResult, error
 		}, nil
 	}
 
-	if s.opt.quality > 0 {
-		if err := checkQuality(s.ctx, s.f, resolve, s.opt.quality); err != nil {
-			return downloadResult{}, err
-		}
-	}
-
-	jobID, err := s.mgr.Enqueue(download.Job{
-		Ref:          ref,
-		Episode:      ep,
-		Release:      hints.Release,
-		Height:       s.opt.quality,
-		Dir:          s.dir,
-		Layout:       s.opt.layout,
-		Meta:         s.meta,
-		Resolve:      resolve,
-		StallTimeout: s.stall,
-	})
-	if err != nil {
-		return downloadResult{}, err
-	}
-	return a.watchDownload(s.ctx, s.mgr, jobID, s.progress)
+	return hints, resolve, nil
 }
 
 // rangeFailure — рядок серії діапазону, що не вдалася (--json).
@@ -248,13 +357,9 @@ type rangeFailure struct {
 func (a *app) downloadRange(s *downloadSession, first, last int) int {
 	code := 0
 	for ep := first; ep <= last; ep++ {
-		res, err := a.downloadEpisode(s, ep)
+		res, err := a.downloadEpisode(s, ep, s.request())
 		if err == nil {
-			if a.json {
-				code = max(code, printJSONLine(res))
-			} else {
-				outf(i18n.MsgDownloadDone+"\n", res.Path)
-			}
+			code = max(code, a.printSaved(res, true))
 			continue
 		}
 		code = 1
@@ -303,7 +408,9 @@ type dryRunResult struct {
 	Studio    string          `json:"studio,omitempty"`
 	Kind      provider.Kind   `json:"kind,omitempty"`
 	Qualities []dryRunQuality `json:"qualities,omitempty"`
-	Error     *jsonErrorBody  `json:"error,omitempty"`
+	// Replaces — лише з --replace: файли, які пішли б у кошик.
+	Replaces *[]string      `json:"replaces,omitempty"`
+	Error    *jsonErrorBody `json:"error,omitempty"`
 
 	err error
 }
@@ -327,6 +434,12 @@ func (a *app) cmdDownloadDryRun(id string, first, last int, isRange bool, opt op
 	ref, ok := a.refFromID(id)
 	if !ok {
 		return 2
+	}
+	dir := ""
+	if opt.replace {
+		if dir, ok = downloadTargetDir(opt.dir, a.cfg.DownloadDir); !ok {
+			return usageError(a.json)
+		}
 	}
 	n := last - first + 1
 	ctx, cancel := context.WithTimeout(sigCtx, planTimeout*time.Duration(1+(n-1)/dryRunWorkers))
@@ -358,6 +471,9 @@ func (a *app) cmdDownloadDryRun(id string, first, last int, isRange bool, opt op
 			defer wg.Done()
 			for i := range jobs {
 				results[i] = dryRunEpisode(ctx, eng, f, ref, first+i, hints[i], a.debug)
+				if opt.replace && results[i].err == nil {
+					results[i].addReplaces(dir, ref, opt.quality, a.debug)
+				}
 			}
 		}()
 	}
@@ -393,9 +509,34 @@ func (a *app) cmdDownloadDryRun(id string, first, last int, isRange bool, opt op
 	return 0
 }
 
+// addReplaces доповнює відповідь --dry-run --replace тим, що пішло б у кошик,
+// або помилкою, з якою заміна відмовила б.
+func (r *dryRunResult) addReplaces(dir string, ref provider.TitleRef, quality int, debug bool) {
+	if quality == 0 {
+		quality = r.Qualities[0].Height
+	}
+	err := download.CheckReplace(dir, ref, r.Episode)
+	var old []string
+	if err == nil {
+		old, err = download.ReplaceTargets(dir, ref, download.ReplaceEpisode,
+			download.Sidecar{Episode: r.Episode, Studio: r.Studio, Kind: r.Kind, Height: quality})
+	}
+	if err != nil {
+		body := errorBody(err, debug)
+		r.err, r.Error = err, &body
+		return
+	}
+	r.Replaces = &old
+}
+
 func printDryRunLines(r dryRunResult) {
 	for _, q := range r.Qualities {
 		outf(i18n.MsgDownloadDryRunLine+"\n", i18n.QualityLabel(q.Height), i18n.QualitySize(q.Bytes, q.Exact))
+	}
+	if r.Replaces != nil {
+		for _, path := range *r.Replaces {
+			outf(i18n.MsgWouldReplace+"\n", path)
+		}
 	}
 }
 
@@ -459,6 +600,40 @@ func checkQuality(ctx context.Context, f *httpx.Fetcher, resolve download.Resolv
 	}
 }
 
+// bestQuality — найвища якість релізу, не вища за limit, з усіх його хостів.
+func bestQuality(ctx context.Context, f *httpx.Fetcher, resolve download.ResolveFunc, limit int) (int, error) {
+	planCtx, cancel := context.WithTimeout(ctx, planTimeout)
+	defer cancel()
+	target, err := resolve(planCtx)
+	if err != nil {
+		return 0, err
+	}
+	best, planned := 0, false
+	var firstErr error
+	for _, streams := range target.Groups() {
+		plan, err := download.BuildPlan(planCtx, f, streams)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		planned = true
+		for _, h := range plan.Heights() {
+			if h <= limit {
+				best = max(best, h)
+			}
+		}
+	}
+	if !planned {
+		return 0, firstErr
+	}
+	if best == 0 {
+		return 0, fmt.Errorf("до %dp нічого немає: %w", limit, errs.ErrNoBetterQuality)
+	}
+	return best, nil
+}
+
 // watchDownload веде завдання до термінального стану і повертає результат
 // або помилку, нічого не друкуючи, крім прогресу. Стан читається зі
 // Snapshot, а канал подій лише будить: так загублений сигнал (ємність 1)
@@ -489,6 +664,10 @@ func (a *app) watchDownload(ctx context.Context, mgr *download.Manager, jobID in
 				Episode: p.Episode,
 				Studio:  p.Release.Studio,
 				Kind:    p.Release.Kind,
+
+				replaced:   p.Replaced,
+				trashID:    p.TrashID,
+				replaceErr: p.ReplaceErr,
 			}, nil
 		case p.State == download.StateCancelled:
 			pr.clear()
@@ -508,6 +687,11 @@ func (a *app) watchDownload(ctx context.Context, mgr *download.Manager, jobID in
 			// після Ctrl+C на диску не лишається ані огризка, ані плейсхолдера.
 			pr.clear()
 			mgr.Close()
+			// Файл міг стати на місце тієї ж миті, коли натиснули Ctrl+C: тоді
+			// «скасовано» було б неправдою, а заміна вже відбулася.
+			if p, ok := jobProgress(mgr, jobID); ok && p.State == download.StateDone {
+				continue
+			}
 			return downloadResult{}, errDownloadCancelled
 		}
 	}

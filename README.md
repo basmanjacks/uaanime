@@ -151,9 +151,12 @@ uaanime continue [--dry-run]
 uaanime catalog top-season|fresh [--dub] [--fresh] [--json]
 uaanime stats [--json]
 uaanime download <title-id> <серія|N-M> [--studio назва] [--kind тип] [--quality 1080] [--dir шлях] [--layout plex|auto]
-                 [--keep-going] [--stall-timeout 10m] [--progress] [--json]
+                 [--replace] [--keep-going] [--stall-timeout 10m] [--progress] [--json]
 uaanime download <title-id> <серія|N-M> --dry-run [--studio назва] [--kind тип] [--json]
+uaanime upgrade <title-id> [серія|N-M] --kind voiced | --quality 1080 [--dir шлях] [--dry-run] [--json]
 uaanime downloads [--dir шлях] [--json]
+uaanime remove <title-id> <серія|N-M> [--dir шлях] [--dry-run] [--json]
+uaanime trash list | restore <id> | purge [<id>|--expired] [--dir шлях] [--json]
 uaanime doctor
 uaanime export > backup.json
 uaanime import backup.json
@@ -178,10 +181,11 @@ uaanime version [--json]     # або uaanime --version
 (`Retry-After`, ціле число секунд). `reason` описує відповідь **сайту-каталогу**:
 `rate_limited` (HTTP 429), `site_down` (5xx, зокрема 520–530 Cloudflare), `blocked`
 (401/403/407/451), `timeout` (сайт не відповів вчасно), `unknown` (усе інше: відмова
-з'єднання, DNS, 404, збій відеохоста, помилка вжитку). Збій відеохоста ніколи не дає
+з'єднання, DNS, 404, збій відеохоста, помилка вжитку). Окремо стоїть `playing`: серію саме
+дивляться через uaanime, тож її файли не чіпали. Збій відеохоста ніколи не дає
 `site_down` — це завжди про сам сайт. `retryable: true` означає, що той самий запит має сенс
 повторити пізніше: причини `rate_limited`, `site_down`, `timeout` і коди `offline`,
-`stream_expired`, `stalled`, `download_busy`, `store_busy`. Сирий HTTP-код — лише в `message` під `--debug`.
+`stream_expired`, `stalled`, `download_busy`, `store_busy`, `playing`, `file_damaged`. Сирий HTTP-код — лише в `message` під `--debug`.
 
 `message` — той самий текст, що без `--json`. Коди: `offline` (немає мережі), `provider`
 (сайт не відповів як слід), `no_stream` (серії чи потоку немає), `host_unsupported` (релізи
@@ -190,10 +194,14 @@ uaanime version [--json]     # або uaanime --version
 `internal`; для завантаження ще `already_saved`, `download_busy`, `disk_full`,
 `no_write_access`, `stream_encrypted`, `stream_unsupported`, `stream_expired`, `stalled`, а також
 `nothing_to_continue` (команді `continue` нема чого запропонувати), `store_busy`, `no_player`, `player`, `saved_file_missing`, `layout_conflict`.
+Заміна й кошик додають `playing`, `file_damaged`, `duration_mismatch`, `voice_loss`,
+`no_better_quality`, `not_needed`, `other_filesystem`, `trash_missing`, `trash_damaged`,
+`restore_conflict` (див. «Заміна й кошик»).
 
 `version --json` дає `version` і `features` — список можливостей цієї збірки
 (`dry_run_range`, `layout_plex`, `error_reason`, `info`, `layout_auto`, `download_range`,
-`progress`, `next_season`, `continue`, `catalog`, `stats`); скрипт перевіряє назву
+`progress`, `next_season`, `continue`, `catalog`, `stats`, `trash`, `remove`,
+`replace`, `upgrade`); скрипт перевіряє назву
 в списку, а не номер версії.
 
 `info <title-id> --json` — відомості зі сторінки тайтлу одним запитом. Усі ключі є завжди;
@@ -276,7 +284,8 @@ uaanime version [--json]     # або uaanime --version
 цьому не змінюється. З числовою `--quality` береться перший хост, у якого вона є.
 
 `download … --dry-run` показує, що взяло б завантаження, нічого не записуючи і не
-качаючи (`--dir`, `--quality`, `--layout` ігноруються): по рядку на якість із розміром
+качаючи (`--dir`, `--quality`, `--layout` ігноруються; з `--replace` перші два діють, а відповідь
+має ще `replaces` — що пішло б у кошик): по рядку на якість із розміром
 («~» — оцінка за бітрейтом). Під `--json` — один об'єкт `id`, `episode`, `studio`, `kind`,
 `qualities` (`height`, `bytes`, `exact`) за спаданням якості; перша — та, яку бере
 `download` без `--quality`. Можна запускати поруч із TUI.
@@ -393,7 +402,54 @@ uaanime version [--json]     # або uaanime --version
 поля лише дописуються, коли їх там немає, решта ключів не змінюється.
 Не видаляйте їх — саме за ними застосунок упізнає збережену серію (студію, тип, якість)
 навіть після того, як сайт перейменує тайтл. Самі відеофайли — ваші: перейменовуйте,
-переносьте й видаляйте як завгодно, застосунок їх не чіпає.
+переносьте й видаляйте як завгодно. Сам застосунок прибирає їх лише за вашою командою
+(нижче) і лише в кошик.
+
+### Заміна й кошик
+
+Ці команди чіпають тільки файли, які uaanime зберіг сам, тобто мають поруч його службовий
+файл. Торенти, файли з Telegram і все інше в тих самих теках лишається на місці. Сама собою
+жодна з них не запускається.
+
+```bash
+uaanime upgrade <title-id> --kind voiced      # серії, які є лише в субтитрах, — на озвучення
+uaanime upgrade <title-id> 5 --quality 1080   # та сама студія й тип у вищій якості
+uaanime download <title-id> 5 --replace       # явна заміна: будь-який реліз, старі — в кошик
+uaanime remove <title-id> 5-7                 # прибрати серії в кошик
+uaanime trash list                            # що в кошику, до якого часу
+uaanime trash restore <id>                    # повернути на те саме місце
+uaanime trash purge --expired                 # видалити назавжди прострочене
+```
+
+Усі, крім `trash list`, мають `--dry-run`: показує, що змінилося б, і нічого не пише.
+
+Нова версія спершу повністю завантажується в `<папка>/.uaanime/staging/`, перевіряється,
+стає на місце, і лише тоді стара йде в кошик. Збій чи `Ctrl+C` на будь-якому кроці лишає на
+диску цілу версію. Якщо встановлено `ffprobe`, uaanime ще звіряє, що новий файл читається, має
+ту саму тривалість (різниця до 5 %, для `--quality` — до 2 %) і справді вищий кадр; без нього
+ця перевірка пропускається. Правила:
+
+- озвучення ніколи не поступається субтитрам (`voice_loss`), навіть у кращій якості й навіть
+  із `--replace`;
+- `upgrade` без номерів серій бере всі, що підходять; `--quality N` — найвищу якість не вище
+  за `N`, якщо вона вища за ту, що на диску. Інакше серія лишається, як була:
+  `release_unavailable`, `no_better_quality`, `not_needed`. Для пакета це не збій, код виходу 0;
+  для однієї вказаної серії — помилка й код 1;
+- серію, яку зараз дивляться через uaanime, не чіпають: `playing`, повторіть пізніше. Інший
+  плеєр, що відкрив файл сам, uaanime не бачить;
+- новий файл лягає в ту саму розкладку, де лежав старий.
+
+Під `--json` `download --replace` і `upgrade` додають до звичайних полів `replaced` (шляхи
+старих файлів) і `trash_id`. Якщо нову версію збережено, а стару прибрати не вдалося, є ще
+`replace_error`, а код виходу 1; повтор `download … --replace` з тим самим релізом і якістю
+нічого не качає, а лише прибирає стару. Відповідь `download` без `--replace` не змінилася.
+
+Кошик — `<папка>/.uaanime/trash/`, строк — 7 днів. Сам він не чиститься: прострочене видаляє
+`trash purge --expired` (можна поставити в cron). Та сама команда тримає замінені копії в межах
+10 ГіБ, видаляючи найстаріші, навіть якщо їм ще немає 7 днів; `--replaced-limit N` міняє межу
+(ГіБ, `0` — без межі). Прибраного через `remove` межа не стосується. `trash purge <id>` видаляє
+один запис, `trash purge` без нічого — увесь кошик. `restore` нічого не перезаписує: якщо місце
+зайняте, буде `restore_conflict` (спершу приберіть нову версію через `remove`).
 
 Завантажувач навмисно ігнорує проксі з оточення (`HTTP_PROXY`/`HTTPS_PROXY`) — він сам
 перевіряє, що адреса, куди йде запит, публічна. Під час перегляду файл із диска
