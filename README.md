@@ -182,12 +182,17 @@ uaanime version [--json]     # або uaanime --version
 `reason` і `retryable` є завжди, `retry_after` — лише коли сайт сам назвав затримку
 (`Retry-After`, ціле число секунд). `reason` описує відповідь **сайту-каталогу**:
 `rate_limited` (HTTP 429), `site_down` (5xx, зокрема 520–530 Cloudflare), `blocked`
-(401/403/407/451), `timeout` (сайт не відповів вчасно), `unknown` (усе інше: відмова
+(401/403/407/451), `timeout` (сайт не відповів вчасно), `search_down` (сайт відповідає, але
+пошук на ньому не виконується; відомі тайтли, серії й завантаження від цього не залежать), `unknown` (усе інше: відмова
 з'єднання, DNS, 404, збій відеохоста, помилка вжитку). Окремо стоїть `playing`: серію саме
 дивляться через uaanime, тож її файли не чіпали. Збій відеохоста ніколи не дає
 `site_down` — це завжди про сам сайт. `retryable: true` означає, що той самий запит має сенс
-повторити пізніше: причини `rate_limited`, `site_down`, `timeout` і коди `offline`,
+повторити пізніше: причини `rate_limited`, `site_down`, `timeout`, `search_down` і коди `offline`,
 `stream_expired`, `stalled`, `download_busy`, `store_busy`, `playing`, `file_damaged`. Сирий HTTP-код — лише в `message` під `--debug`.
+
+`search --json` друкує `[]` з кодом 0, лише коли сайт прочитав запит і нічого не знайшов.
+Якщо пошук не працює, код виходу 1 і `reason: "search_down"`. `doctor --json` тоді показує
+для сайту `alive: false` і той самий `reason`: `alive` означає, що працює саме пошук.
 
 `message` — той самий текст, що без `--json`. Коди: `offline` (немає мережі), `provider`
 (сайт не відповів як слід), `no_stream` (серії чи потоку немає), `host_unsupported` (релізи

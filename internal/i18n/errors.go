@@ -110,6 +110,7 @@ var errorClasses = []errorClass{
 	{errs.ErrTrashMissing, CodeTrashMissing, MsgTrashMissing, false},
 	{errs.ErrTrashDamaged, CodeTrashDamaged, MsgTrashDamaged, false},
 	{errs.ErrRestoreConflict, CodeRestoreConflict, MsgRestoreConflict, false},
+	{errs.ErrSearchDown, CodeProvider, MsgSearchDown, true},
 	{errs.ErrProvider, CodeProvider, MsgSourceUnavailable, false},
 }
 

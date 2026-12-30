@@ -161,9 +161,47 @@ func TestSearchEmptyVersusUnknownPage(t *testing.T) {
 		t.Fatalf("порожній запит: %+v, %v", page, err)
 	}
 	for _, body := range []string{"", "<html><body><div class=\"new-grid\">картки нового дизайну</div></body></html>"} {
-		if _, err := parseSearch([]byte(body), 1); !errors.Is(err, errs.ErrProvider) {
+		if _, err := parseSearch([]byte(body), "фрірен", 1); !errors.Is(err, errs.ErrProvider) {
 			t.Errorf("parseSearch(%q) = %v, очікував ErrProvider", body, err)
 		}
+	}
+}
+
+// Пошук не працює: сайт віддає збережену порожню видачу, не прочитавши запиту.
+// Мовчазне «нічого не знайдено» тут брехало з 2026-12-22 по 2026-12-30.
+func TestSearchIgnoredQueryIsSearchDown(t *testing.T) {
+	stale, err := os.ReadFile("testdata/search-grid-stale.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"naruto", "Наруто", "86!"} {
+		_, err := parseSearch(stale, q, 1)
+		if down := errors.Is(err, errs.ErrSearchDown); down != (q != "86!") {
+			t.Errorf("parseSearch(заглушка, %q) = %v", q, err)
+		}
+	}
+	// Сайт міг почистити запит перед показом: інший текст — усе одно відповідь.
+	empty, err := os.ReadFile("testdata/search-grid-empty.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page, err := parseSearch(empty, "«щщщщйцу»  ", 1); err != nil || len(page.Titles) != 0 {
+		t.Errorf("справжня порожня видача: %+v, %v", page, err)
+	}
+}
+
+// Запис фікстур не затирає робочу сторінку заглушкою.
+func TestRecordSearchFixtureRefusesStale(t *testing.T) {
+	stale := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return httpx.FileResponse("testdata/search-grid-stale.html")
+	})
+	dir := t.TempDir()
+	err := recordSearchFixture(t.Context(), New(&http.Client{Transport: stale}), dir, "search-grid.html", searchFixtureQuery, 1)
+	if !errors.Is(err, errs.ErrSearchDown) {
+		t.Fatalf("recordSearchFixture = %v, очікував ErrSearchDown", err)
+	}
+	if files, _ := os.ReadDir(dir); len(files) != 0 {
+		t.Errorf("записано %v", files)
 	}
 }
 
@@ -174,7 +212,7 @@ func TestSearchPastTheEnd(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		page, err := parseSearch(body, 3)
+		page, err := parseSearch(body, "фрірен", 3)
 		if err != nil || len(page.Titles) != 0 || page.HasMore {
 			t.Errorf("%s: сторінка 3 = %d карток, HasMore %v, %v; очікував порожню", file, len(page.Titles), page.HasMore, err)
 		}
@@ -242,7 +280,7 @@ func parseSearchFile(t *testing.T, file string) provider.Page {
 	if err != nil {
 		t.Fatalf("ReadFile: %v", err)
 	}
-	page, err := parseSearch(body, 1)
+	page, err := parseSearch(body, "фрірен", 1)
 	if err != nil {
 		t.Fatalf("parseSearch(%s): %v", file, err)
 	}
@@ -328,7 +366,7 @@ func TestSearchTruncatedCard(t *testing.T) {
 		`<article class="story"><h2 itemprop="name">` + link + `</h2><div class="story_infa"><dt>Рік виходу аніме:</dt>`,
 		`<div class="as-grid"><div class="box"><div class="news_2"><div class="title2">` + link + `</div><div class="news_2_infa"><dt>Рік виходу аніме:</dt>`,
 	} {
-		page, err := parseSearch([]byte(html), 1)
+		page, err := parseSearch([]byte(html), "фрірен", 1)
 		if err != nil || len(page.Titles) != 1 {
 			t.Errorf("parseSearch(%q) = %d карток, %v", html, len(page.Titles), err)
 		}
@@ -560,7 +598,7 @@ func gridCard(href, name string) string {
 // URL картки будується зі слага, а не з href: ворожа сторінка не має змоги
 // скерувати застосунок на loopback (звідти й фетч, і запис у library.json).
 func TestCardURLIgnoresHref(t *testing.T) {
-	page, err := parseSearch([]byte(gridCard("http://127.0.0.1:9200/1-x.html", "Тайтл")), 1)
+	page, err := parseSearch([]byte(gridCard("http://127.0.0.1:9200/1-x.html", "Тайтл")), "фрірен", 1)
 	if err != nil {
 		t.Fatalf("parseSearch: %v", err)
 	}
@@ -584,7 +622,7 @@ func TestCardFromAnchorRejectsBadSlug(t *testing.T) {
 		"https://anitube.in.ua/4465-фрірен.html",
 		"https://anitube.in.ua/frren.html",
 	} {
-		page, _ := parseSearch([]byte(gridCard(href, "Назва")), 1)
+		page, _ := parseSearch([]byte(gridCard(href, "Назва")), "фрірен", 1)
 		if len(page.Titles) != 0 {
 			t.Errorf("parseSearch(%q) = %+v, очікував порожньо", href, page.Titles)
 		}
@@ -593,7 +631,7 @@ func TestCardFromAnchorRejectsBadSlug(t *testing.T) {
 
 // Назва зі сторінки — недовірений текст: ESC-послідовність у ній перемалювала б термінал.
 func TestCardNameIsCleaned(t *testing.T) {
-	page, err := parseSearch([]byte(gridCard("https://anitube.in.ua/1-x.html", "Тайтл\x1b[2J")), 1)
+	page, err := parseSearch([]byte(gridCard("https://anitube.in.ua/1-x.html", "Тайтл\x1b[2J")), "фрірен", 1)
 	if err != nil {
 		t.Fatalf("parseSearch: %v", err)
 	}

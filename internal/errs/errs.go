@@ -4,6 +4,7 @@ package errs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 )
 
@@ -13,6 +14,9 @@ var (
 	ErrNoStream  = errors.New("потік не знайдено")
 	ErrNoPlayer  = errors.New("не знайдено жодного відеоплеєра")
 	ErrProvider  = errors.New("джерело зламалось")
+	// ErrSearchDown — сайт живий, але пошук на ньому не виконується. Підклас
+	// ErrProvider: порожній список тут означав би «такого тайтлу немає».
+	ErrSearchDown = fmt.Errorf("пошук на сайті не працює: %w", ErrProvider)
 	// ErrSeries — на сайті фільмів відкрили серіал: ми його не підтримуємо, а
 	// джерело при цьому справне.
 	ErrSeries = errors.New("серіали не підтримуються")

@@ -7,6 +7,8 @@
 //     a[rel=next] (page за межами віддає останню сторінку, а не порожню).
 //     Без результатів — p.as-empty. До того був POST із картками
 //     <article class="story"> по 10 на сторінку — розбір обох лишається;
+//   - пошук, що не виконується (перевірено 2026-12-30): на будь-який запит сайт
+//     віддає ту саму збережену копію порожньої видачі, див. searchIgnored;
 //   - каталог: окремих URL немає — обидві добірки лежать на головній GET /
 //     (сезонний топ у div.box з h2 «Найкраще», новинки — у div.news_2);
 //   - сторінка тайтлу містить JS-змінну dle_login_hash; id новини — це числовий
@@ -38,6 +40,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/PuerkitoBio/goquery"
 
@@ -111,7 +114,7 @@ func (c *Client) Search(ctx context.Context, q string, page int) (provider.Page,
 	if err != nil {
 		return provider.Page{}, fmt.Errorf("пошук: %w", err)
 	}
-	return parseSearch(body, page)
+	return parseSearch(body, q, page)
 }
 
 // parseSearch — сторінка пошуку цілком. Нуль карток — це «нічого не знайдено»
@@ -119,10 +122,12 @@ func (c *Client) Search(ctx context.Context, q string, page int) (provider.Page,
 // порожній список брехав би: так 2026-12 пошук «не знаходив» нічого, а doctor
 // показував, що джерело працює.
 //
+// q — запит, який надсилали: за ним видно, чи сайт узагалі шукав (searchIgnored).
+//
 // page — сторінка, яку просили. За межами видачі сайт віддає останню сторінку ще
 // раз (перевірено 2026-12-30: nav.as-pager b[aria-current="page"] — її справжній
 // номер, без пагінатора це 1), а для викликача там порожньо.
-func parseSearch(body []byte, page int) (provider.Page, error) {
+func parseSearch(body []byte, q string, page int) (provider.Page, error) {
 	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
 	if err != nil {
 		return provider.Page{}, fmt.Errorf("пошук: розбір HTML: %w: %w", errs.ErrProvider, err)
@@ -138,9 +143,34 @@ func parseSearch(body []byte, page int) (provider.Page, error) {
 		return provider.Page{Titles: cards, HasMore: len(cards) == searchPerPage}, nil
 	}
 	if doc.Find("p.as-empty").Length() > 0 {
+		if searchIgnored(doc, q) {
+			return provider.Page{}, fmt.Errorf("пошук: сайт відповів порожньою видачею, не прочитавши запиту: %w", errs.ErrSearchDown)
+		}
 		return provider.Page{}, nil
 	}
 	return provider.Page{}, fmt.Errorf("пошук: ні карток, ні p.as-empty (сайт змінив розмітку?): %w", errs.ErrProvider)
+}
+
+// minSearchLen — найкоротший запит, який сайт шукає (dle_min_search на сторінці).
+const minSearchLen = 3
+
+// searchIgnored — чи порожня видача є відповіддю не на наш запит. Справжня
+// повторює його двічі: form.as-form input[name=story] value="щщщщйцу" і
+// «За запитом «щщщщйцу» нічого не знайдено». З 2026-12-22 на домашньому сервері
+// (перевірено 2026-12-30) обидва місця порожні за будь-якого запиту: сторінка —
+// збережена копія без PHP-сесії, з Last-Modified 2026-12-20.
+//
+// Порівнюється лише «порожньо / не порожньо»: як сайт чистить запит перед
+// показом, невідомо. З тієї ж причини не судимо про закороткі запити.
+func searchIgnored(doc *goquery.Document, q string) bool {
+	letters := 0
+	for _, r := range q {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			letters++
+		}
+	}
+	echo, ok := doc.Find("form.as-form input[name=story]").First().Attr("value")
+	return letters >= minSearchLen && ok && provider.CleanText(echo) == ""
 }
 
 // servedPage — номер сторінки, яку сайт віддав насправді.

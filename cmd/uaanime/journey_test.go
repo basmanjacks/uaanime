@@ -16,6 +16,7 @@ import (
 
 	"github.com/basmanjacks/uaanime/internal/errs"
 	"github.com/basmanjacks/uaanime/internal/extractor"
+	"github.com/basmanjacks/uaanime/internal/httpx"
 	"github.com/basmanjacks/uaanime/internal/i18n"
 	"github.com/basmanjacks/uaanime/internal/library"
 	"github.com/basmanjacks/uaanime/internal/playback"
@@ -35,6 +36,7 @@ type fault struct {
 	err    error
 	status int
 	header http.Header
+	file   string // відповідь 200 із вмістом цього файла
 }
 
 var (
@@ -109,6 +111,9 @@ func (t *faultTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	f := t.lookup(req)
 	if f.err != nil {
 		return nil, f.err
+	}
+	if f.file != "" {
+		return httpx.FileResponse(f.file)
 	}
 	if f.status != 0 {
 		return &http.Response{StatusCode: f.status, Body: http.NoBody, Header: f.header.Clone()}, nil

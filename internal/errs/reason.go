@@ -13,6 +13,9 @@ const (
 	ReasonSiteDown    Reason = "site_down"
 	ReasonBlocked     Reason = "blocked"
 	ReasonTimeout     Reason = "timeout"
+	// ReasonSearchDown — сайт відповідає, але пошук на ньому не виконується
+	// (ErrSearchDown). Не ReasonSiteDown: сторінки тайтлів і відео працюють.
+	ReasonSearchDown Reason = "search_down"
 	// ReasonPlaying — не про сайт: серію саме дивляться (ErrPlaying).
 	ReasonPlaying Reason = "playing"
 	ReasonUnknown Reason = "unknown"
@@ -67,8 +70,13 @@ func ReasonOf(err error) (Reason, time.Duration) {
 		}
 	}
 	visit(err)
-	if reason == ReasonUnknown && errors.Is(err, ErrPlaying) {
-		reason = ReasonPlaying
+	if reason == ReasonUnknown {
+		switch {
+		case errors.Is(err, ErrPlaying):
+			reason = ReasonPlaying
+		case errors.Is(err, ErrSearchDown):
+			reason = ReasonSearchDown
+		}
 	}
 	return reason, delay
 }

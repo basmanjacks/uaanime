@@ -762,14 +762,18 @@ type doctorPlayer struct {
 }
 
 type doctorProviderInfo struct {
-	ID      string     `json:"id"`
-	Name    string     `json:"name"`
-	Alive   bool       `json:"alive"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Alive bool   `json:"alive"`
+	// Reason — чому Alive=false, ті самі значення, що й reason у JSON-помилках.
+	Reason  string     `json:"reason,omitempty"`
 	LastOK  *time.Time `json:"last_ok,omitempty"`
 	Message string     `json:"message,omitempty"`
 }
 
 // doctorProviders питає всі сайти одночасно: один мертвий не затримує решти.
+// Alive означає «пошук працює». Слово «сезон» є в сотнях назв аніме, тож порожня
+// видача від аніме-сайту — теж поломка; у фільмів вона може бути справжньою.
 func (a *app) doctorProviders(ctx context.Context) []doctorProviderInfo {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
@@ -785,7 +789,13 @@ func (a *app) doctorProviders(ctx context.Context) []doctorProviderInfo {
 	checks := make([]error, len(sources))
 	var wg sync.WaitGroup
 	for i, p := range sources {
-		wg.Go(func() { _, checks[i] = p.Search(ctx, "сезон", 1) })
+		wg.Go(func() {
+			page, err := p.Search(ctx, "сезон", 1)
+			if err == nil && len(page.Titles) == 0 && p.ID() == a.provider.Anime.ID() {
+				err = errs.ErrSearchDown
+			}
+			checks[i] = err
+		})
 	}
 	wg.Wait()
 
@@ -797,6 +807,8 @@ func (a *app) doctorProviders(ctx context.Context) []doctorProviderInfo {
 			health.Providers[p.ID()] = time.Now()
 			_ = a.store.SaveHealth(health)
 		} else {
+			reason, _ := errs.ReasonOf(checks[i])
+			out[i].Reason = string(reason)
 			out[i].Message = i18n.ErrorTextWithDebug(checks[i], a.debug)
 		}
 		if t, ok := health.Providers[p.ID()]; ok {
@@ -849,7 +861,11 @@ func (a *app) cmdDoctor(ctx context.Context, jsonOut bool) int {
 			if p.LastOK != nil {
 				last = p.LastOK.Format("2006-01-02 15:04")
 			}
-			outf(i18n.MsgDoctorProviderDown+"\n", p.Name, last)
+			text := i18n.MsgDoctorProviderDown
+			if p.Reason == string(errs.ReasonSearchDown) {
+				text = i18n.MsgDoctorSearchDown
+			}
+			outf(text+"\n", p.Name, last)
 		}
 	}
 	return 0

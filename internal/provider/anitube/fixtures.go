@@ -63,7 +63,8 @@ const (
 
 // searchFixtures — сторінки пошуку, що віддаються й записуються. search.html
 // тут немає навмисно: це стара розмітка (article.story) для регресії storyCards,
-// з живого сайту її вже не перезаписати.
+// з живого сайту її вже не перезаписати. Так само search-grid-stale.html — відповідь
+// сайту 2026-12-30 на story=naruto, коли пошук не працював (searchIgnored).
 var searchFixtures = []struct {
 	File  string
 	Story string
@@ -186,6 +187,10 @@ func recordSearchFixture(
 ) error {
 	body, err := c.get(ctx, searchURL(story, page), baseURL+"/")
 	if err != nil {
+		return fmt.Errorf("запис %s: %w", file, err)
+	}
+	// Поки пошук не працює, запис затер би робочі фікстури його заглушкою.
+	if _, err := parseSearch(body, story, page); err != nil {
 		return fmt.Errorf("запис %s: %w", file, err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, file), body, 0o644); err != nil {

@@ -98,6 +98,7 @@ const (
 	MsgDoctorDataDir       = "дані: %s"
 	MsgDoctorProviderOK    = "%s: працює"
 	MsgDoctorProviderDown  = "%s: недоступний (остання успішна відповідь: %s)"
+	MsgDoctorSearchDown    = "%s: сайт відповідає, але пошук не працює (останній успішний: %s)"
 	MsgDoctorNever         = "ще ніколи"
 
 	// TUI

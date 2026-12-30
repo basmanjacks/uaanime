@@ -107,6 +107,7 @@ func TestErrorCode(t *testing.T) {
 		{errs.ErrOffline, CodeOffline},
 		{errs.WithClass(errs.ErrOffline, errors.New("dial")), CodeOffline},
 		{errs.ErrProvider, CodeProvider},
+		{errs.ErrSearchDown, CodeProvider},
 		{errs.ErrNoStream, CodeNoStream},
 		{errs.ErrHostUnsupported, CodeHostUnsupported},
 		{errs.WithClass(errs.ErrHostUnsupported, errors.New("embed")), CodeHostUnsupported},
