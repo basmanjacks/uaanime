@@ -1,6 +1,6 @@
 ---
 name: provider-repair
-description: Diagnose and fix a broken uaanime provider or video-host extractor. Use this whenever search returns nothing, an episode list is empty, a title page parses wrong, a stream fails to play, a parser test starts failing, or the user says a site "stopped working", "changed", or "is broken" — even if they do not mention providers or scraping. Also use when adding support for a new video host, or when researching a new Ukrainian anime site.
+description: Diagnose and fix a broken uaanime provider or video-host extractor. Use this whenever search returns nothing, an episode list is empty, a title page parses wrong, a stream fails to play, a parser test starts failing, or the user says a site "stopped working", "changed", or "is broken" — even if they do not mention providers or scraping. Also use when adding support for a new video host, or when researching a new Ukrainian anime or film site.
 ---
 
 # Provider repair
@@ -26,6 +26,8 @@ UAANIME_FIXTURES=1 ./bin/uaanime search "фрірен" --json     # fixtures sti
 ./bin/uaanime play <title-id> 1 --dry-run                  # final player command (VLC by default, or mpv)
 ```
 
+For films add `--films` to `search` and use a `kinovezha:<slug>` title id; everything else is the same.
+
 This tells you the layer:
 
 | Symptom | Layer |
@@ -42,7 +44,7 @@ Do not skip ahead. A missing `Referer` looks exactly like a dead site if you gue
 
 ```bash
 make record-fixtures                      # all steps, from the live sites
-go run ./tools/record -only <step>        # one step: anitube, ashdi, tortuga, moonanime, moonanime-net
+go run ./tools/record -only <step>        # one step: anitube, kinovezha, ashdi, tortuga, moonanime, moonanime-net
 go run ./tools/record -title <fixture>    # one canonical AniTube title, e.g. title-studio-error
 make record-fixtures-new                  # only the new AniTube fixtures
 ```
@@ -107,8 +109,8 @@ Then open an issue rather than silently degrading.
 
 ## Adding a new site
 
-A second provider is research only (`docs/providers.md`) until the owner approves it; until then,
-record findings there and write no provider code.
+AniTube (anime) and kinovezha (films, `docs/providers.md` §14) are the only approved sites. Any other is
+research only until the owner approves it; until then, record findings there and write no provider code.
 
 Once approved: implement the `Provider` interface, add fixtures for the four canonical pages (search, multi-studio
 title, single-release title, ongoing title), register it, done. If you find yourself changing anything

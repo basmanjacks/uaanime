@@ -8,7 +8,7 @@
 
 ## What this is
 
-uaanime — a terminal app for watching anime in Ukrainian (dubs and subtitles).
+uaanime — a terminal app for watching anime in Ukrainian (dubs and subtitles), and films (since 2026-12-30).
 Go, single static binary, зовнішній плеєр (VLC за замовчуванням або mpv), local JSON storage, no backend, no account.
 
 The differentiator is **state**: resume position, remembered voice-over studio, watchlist.
@@ -35,6 +35,7 @@ Headless commands — use these to verify your own work, the TUI needs a TTY:
 ./bin/uaanime play <title-id> <ep> --dry-run
 ./bin/uaanime continue --dry-run
 ./bin/uaanime catalog fresh --json
+./bin/uaanime search "Один вдома" --films --json   # without --films search is anime only
 ./bin/uaanime stats --json
 ./bin/uaanime upgrade <title-id> --kind voiced --dir <tmp> --dry-run --json
 ./bin/uaanime trash list --dir <tmp> --json
@@ -114,6 +115,9 @@ Check the v2 upgrade guide before writing UI code.
   (torrents, files saved from Telegram) is never moved, renamed or deleted. What we remove goes
   to the trash first; final deletion is only of trash contents, by its index, never by pattern.
 - Don't turn this into a tracker sync client (AniList/MAL) or a torrent/Telegram manager.
-  A second provider is research only (`docs/providers.md`) until the owner approves it.
-- Don't add settings. The cap is 8 (`docs/build-brief.md`); adding a ninth means removing one.
+- Films come from one approved site (kinovezha, owner's decision 2026-12-30) through `provider.Set`:
+  a film is a title with a single episode. Ask `IsFilm(ref)`, never compare provider IDs. Series,
+  a film catalogue, following films and merging titles between sites are out of scope.
+  Any further provider is research only (`docs/providers.md`) until the owner approves it.
+- Don't add settings. The cap is 8 (`docs/build-brief.md`), 7 are taken; a ninth means removing one.
 - Don't write architecture documents instead of code.

@@ -13,7 +13,8 @@ uaanime → Продовжити → Enter → грає
 - 🎙 **Твоя студія** — обрав FanVoxUA один раз, далі всі серії йдуть нею без питань;
 - 📚 **Список перегляду й історія** — все локально, офлайн, без акаунтів і телеметрії;
 - 🔔 **Оновлення** — бачиш, скільки нових серій вийшло у тайтлів, які дивишся;
-- 🔁 **Fallback** — мертвий відеохост підмінюється іншим мовчки.
+- 🔁 **Fallback** — мертвий відеохост підмінюється іншим мовчки;
+- 🎬 **Фільми** — у тому самому пошуку: дивись або зберігай на диск, як серію аніме.
 
 ## Встановлення
 
@@ -121,7 +122,7 @@ uaanime                # TUI: Продовжити / бібліотека / по
   розподіл за тайтлами, місяцями й студіями. Час рахується лише з того, що грав плеєр;
   серії, позначені вручну, показано окремо, без часу. Студія — закріплена за тайтлом.
 - Екран «Налаштування» (рядок у секції «Ще» або `,`): плеєр, наступна серія, що
-  вмикати спершу, улюблена студія, режим пульта, папка завантажень. `←→` перемикає значення на місці,
+  вмикати спершу, улюблена студія, режим пульта, папки аніме й фільмів. `←→` перемикає значення на місці,
   `Enter` відкриває список значень із поясненнями. Зміни зберігаються одразу; пульт
   перезапускається на льоту, і нова адреса видна просто на екрані.
 - Бейдж «+N у <студія>» показує нові релізи закріпленої або улюбленої студії,
@@ -142,7 +143,8 @@ uaanime                # TUI: Продовжити / бібліотека / по
 Headless-команди (для скриптів і перевірок):
 
 ```bash
-uaanime search "фрірен" --json
+uaanime search "фрірен" --json                # аніме
+uaanime search "Один вдома" --films --json    # фільми
 uaanime info <title-id> --json
 uaanime episodes <title-id> [--fresh] --json
 uaanime resolve <title-id> <серія> [--studio назва] [--kind тип] --json
@@ -154,9 +156,9 @@ uaanime download <title-id> <серія|N-M> [--studio назва] [--kind ти�
                  [--replace] [--keep-going] [--stall-timeout 10m] [--progress] [--json]
 uaanime download <title-id> <серія|N-M> --dry-run [--studio назва] [--kind тип] [--json]
 uaanime upgrade <title-id> [серія|N-M] --kind voiced | --quality 1080 [--dir шлях] [--dry-run] [--json]
-uaanime downloads [--dir шлях] [--json]
+uaanime downloads [--films|--dir шлях] [--json]
 uaanime remove <title-id> <серія|N-M> [--dir шлях] [--dry-run] [--json]
-uaanime trash list | restore <id> | purge [<id>|--expired] [--dir шлях] [--json]
+uaanime trash list | restore <id> | purge [<id>|--expired] [--films|--dir шлях] [--json]
 uaanime doctor
 uaanime export > backup.json
 uaanime import backup.json
@@ -192,7 +194,7 @@ uaanime version [--json]     # або uaanime --version
 є, але жоден відеохост не підтримується), `release_unavailable` (запитаного релізу немає),
 `quality_missing` (запитаної якості немає), `cancelled`, `usage` (неправильні аргументи),
 `internal`; для завантаження ще `already_saved`, `download_busy`, `disk_full`,
-`no_write_access`, `stream_encrypted`, `stream_unsupported`, `stream_expired`, `stalled`, а також
+`no_write_access`, `stream_encrypted`, `stream_unsupported`, `stream_expired`, `stalled`, `series_unsupported` (це серіал, а не фільм), а також
 `nothing_to_continue` (команді `continue` нема чого запропонувати), `store_busy`, `no_player`, `player`, `saved_file_missing`, `layout_conflict`.
 Заміна й кошик додають `playing`, `file_damaged`, `duration_mismatch`, `voice_loss`,
 `no_better_quality`, `not_needed`, `other_filesystem`, `trash_missing`, `trash_damaged`,
@@ -251,7 +253,7 @@ uaanime version [--json]     # або uaanime --version
 
 ```json
 {"path":"/srv/anime/Фрірен, що проводжає в останню путь (1 сезон)/Фрірен… - 01 - 4UA [Озв, 1080p].ts","bytes":734003200,"height":1080,"seconds":412.37,"id":"anitube:4465-frren-scho-provodzhaye-v-ostannyu-put-1-sezon","episode":1,"studio":"4UA","kind":"voiceover"}
-{"id":"anitube:4465-frren-scho-provodzhaye-v-ostannyu-put-1-sezon","episode":2,"error":{"code":"release_unavailable","message":"запитаного релізу для серії немає або він зараз недоступний","reason":"unknown","retryable":false}}
+{"id":"anitube:4465-frren-scho-provodzhaye-v-ostannyu-put-1-sezon","episode":2,"error":{"code":"release_unavailable","message":"запитаного релізу немає або він зараз недоступний","reason":"unknown","retryable":false}}
 ```
 
 Без `--keep-going` діапазон зупиняється на першій невдалій серії: наступні не качаються й
@@ -359,7 +361,9 @@ uaanime version [--json]     # або uaanime --version
 - `remote`: `on`, `open` або `off`; за замовчуванням `on` — веб-пульт для телефона (нижче);
   `open` — той самий пульт без токена в адресі;
 - `download_dir`: абсолютний шлях; за замовчуванням `~/Movies/uaanime` (macOS) або
-  `~/Videos/uaanime` (Linux) — куди зберігаються серії, кожен тайтл у своїй підпапці.
+  `~/Videos/uaanime` (Linux) — куди зберігаються серії, кожен тайтл у своїй підпапці;
+- `films_dir`: абсолютний шлях; за замовчуванням `~/Movies/Фільми` або `~/Videos/Фільми` —
+  те саме для фільмів.
 
 ## Завантаження
 
@@ -404,6 +408,24 @@ uaanime version [--json]     # або uaanime --version
 навіть після того, як сайт перейменує тайтл. Самі відеофайли — ваші: перейменовуйте,
 переносьте й видаляйте як завгодно. Сам застосунок прибирає їх лише за вашою командою
 (нижче) і лише в кошик.
+
+### Фільми
+
+Пошук у TUI спільний: спершу аніме, далі фільми з підписом «Фільм». Відкрий фільм (`Enter`) і
+натисни `D`, щоб зберегти, або ще раз `Enter`, щоб дивитися. У headless-командах фільми шукаються окремо, а номер
+серії писати не треба:
+
+```bash
+uaanime search "Один вдома" --films
+uaanime download kinovezha:307-sam-udoma-1990ff --quality 1080
+uaanime downloads --films                     # що вже збережено
+uaanime trash list --films                    # кошик фільмів — у їхній папці
+```
+
+Файл лягає в `<папка фільмів>/Сам удома (1990)/Сам удома (1990) [1080p].ts` — таку розкладку
+розуміє й бібліотека фільмів Plex, тому `--layout` на фільми не впливає. Назви студії сайт
+фільмів не вказує. Є не все: каталог сайту неповний, а серіали не підтримуються
+(`series_unsupported`).
 
 ### Заміна й кошик
 
