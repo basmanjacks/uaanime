@@ -119,7 +119,11 @@ func (h *dlHarness) pressPlan(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("D не повернув команди підготовки")
 	}
-	h.m, _ = updateTestModel(t, m, cmd())
+	h.m, cmd = updateTestModel(t, m, cmd())
+	if h.m.screen == screenEpisodes && cmd != nil {
+		// Єдиний реліз не перепитується: одразу наступний крок підготовки.
+		h.m, _ = updateTestModel(t, h.m, cmd())
+	}
 	if h.m.screen == screenStudio && h.m.studioAction == studioDownload {
 		m, cmd = pressTestKey(t, h.m, tea.KeyEnter, "")
 		if cmd == nil {
@@ -197,7 +201,7 @@ func TestDownloadJourneyQualityToSavedAndLocalPlay(t *testing.T) {
 	// Заголовок називає, що саме зберігається: серія, тип, студія обраного
 	// релізу (яку саме — вирішує той самий Pick, що й у відтворенні).
 	title := h.m.dlTitle
-	if !strings.HasPrefix(title, fmt.Sprintf(i18n.TuiDlQualityTitle, 1)) ||
+	if !strings.HasPrefix(title, fmt.Sprintf(i18n.TuiDlQualityTitle, i18n.EpisodeLabel(false, 1))) ||
 		!strings.Contains(title, i18n.KindShort(provider.KindDub)) ||
 		!strings.Contains(title, "UA") && !strings.Contains(title, "Amanogawa") {
 		t.Errorf("заголовок екрана якості = %q", title)
@@ -235,7 +239,7 @@ func TestDownloadJourneyQualityToSavedAndLocalPlay(t *testing.T) {
 	// D на збереженій серії більше не качає: каже, що вона вже на диску.
 	h.pressPlan(t)
 	h.m, _ = pressTestKey(t, h.m, tea.KeyEnter, "")
-	if want := fmt.Sprintf(i18n.TuiDlAlready, 1); h.m.status != want {
+	if want := fmt.Sprintf(i18n.TuiDlAlready, i18n.EpisodeLabel(false, 1)); h.m.status != want {
 		t.Errorf("saved quality status = %q", h.m.status)
 	}
 	h.m, _ = pressTestKey(t, h.m, tea.KeyEsc, "")
@@ -280,7 +284,7 @@ func TestDownloadDuplicateKeepsOneJob(t *testing.T) {
 
 	h.pressPlan(t)
 	h.m, _ = pressTestKey(t, h.m, tea.KeyEnter, "")
-	if want := fmt.Sprintf(i18n.TuiDlAlreadyQueued, 2); h.m.status != want {
+	if want := fmt.Sprintf(i18n.TuiDlAlreadyQueued, i18n.EpisodeLabel(false, 2)); h.m.status != want {
 		t.Errorf("duplicate status = %q", h.m.status)
 	}
 	h.m, _ = pressTestKey(t, h.m, tea.KeyEsc, "")
@@ -355,7 +359,7 @@ func TestDownloadsScreenCancelAndHomeBadge(t *testing.T) {
 	if got := partFiles(t, h.dlDir); len(got) != 0 {
 		t.Fatalf("після скасування лишився .part: %v", got)
 	}
-	if h.m.status != fmt.Sprintf(i18n.TuiDlCancelled, 3) {
+	if h.m.status != fmt.Sprintf(i18n.TuiDlCancelled, i18n.EpisodeLabel(false, 3)) {
 		t.Errorf("статус = %q", h.m.status)
 	}
 
@@ -683,7 +687,7 @@ func TestDownloadFailedBadgeAndRetry(t *testing.T) {
 	if row.badge != i18n.TuiDlBadgeFailed || !row.badgeWarn {
 		t.Fatalf("рядок серії 1 = %+v, want бейдж «не завантажилось»", row)
 	}
-	if want := fmt.Sprintf(i18n.TuiDlFailed, 1, i18n.MsgStreamExpired); h.m.status != want {
+	if want := fmt.Sprintf(i18n.TuiDlFailed, i18n.EpisodeLabel(false, 1), i18n.MsgStreamExpired); h.m.status != want {
 		t.Errorf("статус = %q, want %q", h.m.status, want)
 	}
 	if got := partFiles(t, h.dlDir); len(got) != 0 {

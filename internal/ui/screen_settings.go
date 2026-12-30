@@ -24,10 +24,14 @@ const (
 	settingKind     settingID = "kind"
 	settingStudio   settingID = "studio"
 	settingRemote   settingID = "remote"
-	// settingDownloadDir — шосте з восьми. Значення не зі списку, а текстом,
-	// тому ←/→ на ньому нічого не робить, а Enter веде на екран із полем.
+	// Папки — шосте й сьоме з восьми. Значення не зі списку, а текстом, тому
+	// ←/→ на них нічого не робить, а Enter веде на екран із полем.
 	settingDownloadDir settingID = "download_dir"
+	settingFilmsDir    settingID = "films_dir"
 )
+
+// isDir — налаштування-папка: вводиться шляхом, а не вибором зі списку.
+func (id settingID) isDir() bool { return id == settingDownloadDir || id == settingFilmsDir }
 
 // settingsOrder — порядок рядків у секції «Перегляд»; пульт живе у своїй.
 var settingsOrder = []settingID{settingPlayer, settingAutoplay, settingKind, settingStudio}
@@ -52,6 +56,8 @@ func settingTitle(id settingID) string {
 		return i18n.TuiSetRemote
 	case settingDownloadDir:
 		return i18n.TuiSetDlFolder
+	case settingFilmsDir:
+		return i18n.TuiSetFilmsFolder
 	}
 	return ""
 }
@@ -70,6 +76,8 @@ func (m *Model) settingCurrent(id settingID) string {
 		return m.cfg.Remote
 	case settingDownloadDir:
 		return m.cfg.DownloadDir
+	case settingFilmsDir:
+		return m.cfg.FilmsDir
 	}
 	return ""
 }
@@ -131,7 +139,7 @@ func (m *Model) settingLabel(id settingID) string {
 	cur := m.settingCurrent(id)
 	// Шлях показуємо з ~ замість домівки: так він читається як те, що людина
 	// сама набрала б у полі, і вміщується у вузький рядок.
-	if id == settingDownloadDir {
+	if id.isDir() {
 		return shortenHome(cur)
 	}
 	values := m.settingValues(id)
@@ -157,6 +165,7 @@ func (m *Model) showSettings(cursor int) {
 		item{header: true, spacer: true},
 		item{header: true, title: i18n.TuiBlockDownloads},
 		item{title: settingTitle(settingDownloadDir), meta: m.settingLabel(settingDownloadDir), payload: payloadSetting{id: settingDownloadDir}},
+		item{title: settingTitle(settingFilmsDir), meta: m.settingLabel(settingFilmsDir), payload: payloadSetting{id: settingFilmsDir}},
 		m.note(i18n.TuiDlFolderNote))
 	items = append(items,
 		item{header: true, spacer: true},
@@ -252,6 +261,8 @@ func (m *Model) applySetting(id settingID, value string) (status, errText string
 		m.cfg.Remote = value
 	case settingDownloadDir:
 		m.cfg.DownloadDir = value
+	case settingFilmsDir:
+		m.cfg.FilmsDir = value
 	}
 	var saveErr error
 	if m.eng.Store != nil {
@@ -265,8 +276,8 @@ func (m *Model) applySetting(id settingID, value string) (status, errText string
 		m.eng.Prefs.PreferKind = provider.Kind(m.cfg.PreferKind)
 	case settingStudio:
 		m.eng.Prefs.FavoriteStudio = m.cfg.FavoriteStudio
-	case settingDownloadDir:
-		m.eng.DownloadDir = m.cfg.DownloadDir
+	case settingDownloadDir, settingFilmsDir:
+		m.eng.DownloadDir, m.eng.FilmsDir = m.cfg.DownloadDir, m.cfg.FilmsDir
 		// Кеш вмісту папки описував стару папку — на диску тепер інша правда.
 		m.resetSavedScratch()
 	case settingPlayer:
@@ -368,10 +379,11 @@ func (m Model) pickSettingValue(p payloadSettingValue) Model {
 // showDownloadDir — екран шляху: те саме поле вводу, що й у пошуку, плюс три
 // довідкові рядки. Окремий екран, а не діалог: діалогів у цьому TUI немає, а
 // «заголовок + поле + список + підказка» — та сама геометрія, що й у пошуку.
-func (m Model) showDownloadDir() Model {
+func (m Model) showDownloadDir(id settingID) Model {
 	m.stack = append(m.stack, m.snapshot())
+	m.settingID = id
 	m.setScreen(screenDownloadDir)
-	m.input.SetValue(shortenHome(m.cfg.DownloadDir))
+	m.input.SetValue(shortenHome(m.settingCurrent(id)))
 	m.input.SetSuggestions(nil)
 	m.input.CursorEnd()
 	_ = m.input.Focus()
@@ -409,7 +421,7 @@ func (m Model) saveDownloadDir() (tea.Model, tea.Cmd) {
 		cursor = m.stack[n-1].cursor
 		m.stack = m.stack[:n-1]
 	}
-	status, errText := m.applySetting(settingDownloadDir, path)
+	status, errText := m.applySetting(m.settingID, path)
 	m.showSettings(cursor)
 	m.setStatus(statusSuccess, status)
 	m.errText = errText

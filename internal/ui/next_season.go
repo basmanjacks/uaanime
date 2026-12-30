@@ -23,7 +23,7 @@ type nextSeason struct {
 // nextSeasonCmd питає сторінку тайтлу, коли на екрані серій переглянуто все.
 // Раніше це знання марне, а запит — зайвий; nil — питати нічого або вже питали.
 func (m *Model) nextSeasonCmd() tea.Cmd {
-	if m.screen != screenEpisodes || m.quitting || m.eng == nil || !m.finishedTitle() {
+	if m.screen != screenEpisodes || m.quitting || m.eng == nil || m.isFilm(m.ref) || !m.finishedTitle() {
 		return nil
 	}
 	informer, ok := m.eng.Provider.(provider.Informer)

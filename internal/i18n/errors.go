@@ -49,6 +49,7 @@ const (
 	CodeOffline            = "offline"
 	CodeProvider           = "provider"
 	CodeNoStream           = "no_stream"
+	CodeSeriesUnsupported  = "series_unsupported"
 	CodeHostUnsupported    = "host_unsupported"
 	CodeReleaseUnavailable = "release_unavailable"
 	CodeQualityMissing     = "quality_missing"
@@ -81,6 +82,7 @@ type errorClass struct {
 var errorClasses = []errorClass{
 	{errs.ErrStoreBusy, "store_busy", MsgStoreBusy, true},
 	{errs.ErrOffline, CodeOffline, MsgOffline, true},
+	{errs.ErrSeries, CodeSeriesUnsupported, MsgSeriesUnsupported, false},
 	{errs.ErrHostUnsupported, CodeHostUnsupported, MsgNoPlayableHost, false},
 	{errs.ErrNoStream, CodeNoStream, MsgNoStream, false},
 	{errs.ErrNoPlayer, "no_player", MsgNoPlayer, false},

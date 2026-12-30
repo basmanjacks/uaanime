@@ -17,13 +17,20 @@ import (
 	"github.com/basmanjacks/uaanime/internal/store"
 )
 
-// downloadDir — папка завантажень зі знімка конфігу; порожньо, коли конфігу
-// немає взагалі (бенчмарк рендера будує модель напряму).
-func (m *Model) downloadDir() string {
+// downloadDir — папка завантажень тайтлу зі знімка конфігу; порожньо, коли
+// конфігу немає взагалі (бенчмарк рендера будує модель напряму).
+func (m *Model) downloadDir(ref provider.TitleRef) string {
 	if m.cfg == nil {
 		return ""
 	}
-	return m.cfg.DownloadDir
+	return m.cfg.DirFor(m.isFilm(ref))
+}
+
+func (m *Model) isFilm(ref provider.TitleRef) bool { return m.eng != nil && m.eng.IsFilm(ref) }
+
+// episodeLabel — «Серія 5» або «Фільм».
+func (m *Model) episodeLabel(ref provider.TitleRef, ep int) string {
+	return i18n.EpisodeLabel(m.isFilm(ref), ep)
 }
 
 // savedFor — що з цього тайтлу вже лежить на диску. Читання папки коштує
@@ -33,7 +40,7 @@ func (m *Model) downloadDir() string {
 // збірці завантажень немає, і бейдж «на диску» нізвідки взятися — натомість
 // кожен рядок списку ходив би в чужу файлову систему.
 func (m *Model) savedFor(ref provider.TitleRef) map[int][]download.SavedFile {
-	dir := m.downloadDir()
+	dir := m.downloadDir(ref)
 	if m.dl == nil || dir == "" {
 		return nil
 	}
@@ -200,7 +207,7 @@ func (m *Model) showDownloadQuality(res *playback.Resolved, plan *download.Plan)
 	m.setScreen(screenDownloadQuality)
 	m.dlTitle = m.downloadQualityTitle(res)
 	m.dlRelease = provider.Release{Studio: res.Source.Studio, Kind: res.Source.Kind}
-	saved := download.Saved(m.downloadDir(), res.Ref)[res.Episode]
+	saved := download.Saved(m.downloadDir(res.Ref), res.Ref)[res.Episode]
 	items := make([]item, 0, len(plan.Qualities)+3)
 	for _, q := range plan.Qualities {
 		p := payloadQuality{height: q.Height, bytes: q.Bytes, exact: q.Exact}
@@ -233,7 +240,7 @@ func (m *Model) showDownloadQuality(res *playback.Resolved, plan *download.Plan)
 		}
 	}
 	items = append(items, item{header: true, spacer: true})
-	items = append(items, m.note(fmt.Sprintf(i18n.TuiDlFolder, m.downloadFolderHint(res.Name))))
+	items = append(items, m.note(fmt.Sprintf(i18n.TuiDlFolder, m.downloadFolderHint(res))))
 	if approx {
 		items = append(items, m.note(i18n.TuiDlSizeNote))
 	}
@@ -241,8 +248,8 @@ func (m *Model) showDownloadQuality(res *playback.Resolved, plan *download.Plan)
 }
 
 func (m *Model) downloadQualityTitle(res *playback.Resolved) string {
-	title := fmt.Sprintf(i18n.TuiDlQualityTitle, res.Episode)
-	if res.Source.Kind != "" {
+	title := fmt.Sprintf(i18n.TuiDlQualityTitle, m.episodeLabel(res.Ref, res.Episode))
+	if res.Source.Kind != "" && !m.isFilm(res.Ref) {
 		title += metaSep + i18n.KindShort(res.Source.Kind)
 	}
 	if res.Source.Studio != "" {
@@ -254,11 +261,12 @@ func (m *Model) downloadQualityTitle(res *playback.Resolved) string {
 // downloadFolderHint — куди ляже файл. Точну папку обирає job під локом
 // (FolderFor може додати суфікс на колізії назв), тому це саме підказка, і
 // будується вона тим самим FolderName, що й ім'я папки.
-func (m *Model) downloadFolderHint(name string) string {
+func (m *Model) downloadFolderHint(res *playback.Resolved) string {
+	name := res.Name
 	if name == "" {
 		name = m.currentTitleName()
 	}
-	return shortenHome(filepath.Join(m.downloadDir(), download.FolderName(name)))
+	return shortenHome(filepath.Join(m.downloadDir(res.Ref), download.FolderName(name)))
 }
 
 func qualitySize(bytes int64, exact bool) string {
@@ -279,7 +287,7 @@ func (m Model) enqueueQuality(height int) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.leaveQuality()
-	m.setStatus(statusSuccess, fmt.Sprintf(i18n.TuiDlQueued, ep, i18n.Downloads(len(m.downloads))))
+	m.setStatus(statusSuccess, fmt.Sprintf(i18n.TuiDlQueued, m.episodeLabel(ref, ep), i18n.Downloads(len(m.downloads))))
 	return m, nil
 }
 
@@ -363,7 +371,7 @@ func (m Model) enqueueRest() (tea.Model, tea.Cmd) {
 		if q.bytes > 0 {
 			parts = append(parts, qualitySize(q.bytes*int64(len(rest)), false))
 		}
-		if _, _, free := store.ProbeDownloadDir(m.downloadDir()); free > 0 {
+		if _, _, free := store.ProbeDownloadDir(m.downloadDir(m.ref)); free > 0 {
 			parts = append(parts, fmt.Sprintf(i18n.TuiDlRestFree, i18n.Bytes(free)))
 		}
 		text := strings.Join(append(parts, i18n.TuiDlRestAgain), metaSep)
@@ -423,7 +431,8 @@ func (m *Model) downloadJob(ref provider.TitleRef, ep int, release provider.Rele
 		Episode: ep,
 		Release: release,
 		Height:  height,
-		Dir:     m.downloadDir(),
+		Dir:     m.downloadDir(ref),
+		Film:    m.isFilm(ref),
 		Resolve: func(ctx context.Context) (download.Target, error) {
 			res, err := eng.ResolveWith(ctx, ref, ep, h, nil)
 			if err != nil {
@@ -506,7 +515,7 @@ func (m *Model) nowRows() []item {
 		}
 		it := item{
 			icon:    m.ic.Pending,
-			title:   fmt.Sprintf(i18n.TuiDlEpisodeRow, m.refName(p.Ref), p.Episode),
+			title:   i18n.EpisodeOf(m.isFilm(p.Ref), p.Episode, m.refName(p.Ref)),
 			payload: payloadDownload{id: p.ID, state: p.State, ref: p.Ref, ep: p.Episode},
 		}
 		parts := []string{}
@@ -543,14 +552,35 @@ func (m *Model) nowRows() []item {
 	return items
 }
 
-// savedRows показує кожний файл окремо; розмір тайтлу включає всі варіанти.
-func (m *Model) savedRows() []item {
-	dir := m.downloadDir()
-	if dir == "" {
+// savedTitle — збережене одного тайтлу разом із папкою, де воно лежить: фільм,
+// завантажений командою з --dir, може опинитися і в папці аніме.
+type savedTitle struct {
+	download.SavedTitle
+	dir string
+}
+
+// savedTitles — усе збережене з обох папок; спільна папка читається один раз.
+func (m *Model) savedTitles() []savedTitle {
+	if m.cfg == nil {
 		return nil
 	}
-	titles := download.SavedAll(dir)
-	sort.Slice(titles, func(i, j int) bool { return m.refName(titles[i].Ref) < m.refName(titles[j].Ref) })
+	dirs := []string{m.cfg.DownloadDir}
+	if m.cfg.FilmsDir != m.cfg.DownloadDir {
+		dirs = append(dirs, m.cfg.FilmsDir)
+	}
+	var out []savedTitle
+	for _, dir := range dirs {
+		for _, t := range download.SavedAll(dir) {
+			out = append(out, savedTitle{t, dir})
+		}
+	}
+	return out
+}
+
+// savedRows показує кожний файл окремо; розмір тайтлу включає всі варіанти.
+func (m *Model) savedRows() []item {
+	titles := m.savedTitles()
+	sort.SliceStable(titles, func(i, j int) bool { return m.refName(titles[i].Ref) < m.refName(titles[j].Ref) })
 	var items []item
 	for i, t := range titles {
 		eps := make([]int, 0, len(t.Files))
@@ -568,14 +598,22 @@ func (m *Model) savedRows() []item {
 		if i > 0 {
 			items = append(items, item{header: true, spacer: true})
 		}
-		items = append(items, item{header: true, title: m.refName(t.Ref) + metaSep + i18n.Episodes(len(eps)) + metaSep + i18n.Bytes(total)})
+		film := m.isFilm(t.Ref)
+		count := i18n.Episodes(len(eps))
+		if film {
+			count = i18n.TuiFilm
+		}
+		items = append(items, item{header: true, title: m.refName(t.Ref) + metaSep + count + metaSep + i18n.Bytes(total)})
 		width := len(strconv.Itoa(eps[len(eps)-1]))
 		for _, ep := range eps {
 			for _, f := range t.Files[ep] {
 				parts := []string{}
-				if f.Known && provider.ValidKind(f.Kind) {
+				switch {
+				case film && f.Studio == "":
+					// Сайт фільмів озвучення не називає: писати нічого.
+				case f.Known && provider.ValidKind(f.Kind):
 					parts = append(parts, i18n.StudioName(f.Studio), i18n.KindShort(f.Kind))
-				} else {
+				default:
 					parts = append(parts, i18n.TuiDlUnknownRelease)
 				}
 				if f.Height > 0 {
@@ -587,10 +625,10 @@ func (m *Model) savedRows() []item {
 				}
 				items = append(items, item{
 					icon:    m.ic.Done,
-					title:   fmt.Sprintf(i18n.TuiEpisodeNoPad, width, ep),
+					title:   i18n.EpisodeLabelPad(film, width, ep),
 					meta:    strings.Join(parts, metaSep),
 					role:    download.RefKey(t.Ref),
-					payload: payloadSavedFile{ref: t.Ref, ep: ep, path: f.Path},
+					payload: payloadSavedFile{ref: t.Ref, ep: ep, dir: t.dir, path: f.Path},
 				})
 			}
 		}
@@ -661,7 +699,7 @@ func (m Model) retryDownload(p payloadDownload) (tea.Model, tea.Cmd) {
 	}
 	m.applyDownloadSnapshot()
 	cmd := m.setItems(m.downloadRows(), m.list.Index())
-	m.setStatus(statusSuccess, fmt.Sprintf(i18n.TuiDlQueued, p.ep, i18n.Downloads(len(m.downloads))))
+	m.setStatus(statusSuccess, fmt.Sprintf(i18n.TuiDlQueued, m.episodeLabel(p.ref, p.ep), i18n.Downloads(len(m.downloads))))
 	return m, cmd
 }
 
@@ -675,7 +713,7 @@ func (m Model) playSaved(p payloadSavedFile) (tea.Model, tea.Cmd) {
 	m.pendingEp = p.ep
 	m.setStatus(statusLoading, i18n.TuiResolving)
 	h := m.eng.ResolveHints(p.ref, p.ep)
-	h.LocalPath = p.path
+	h.DownloadDir, h.LocalPath = p.dir, p.path
 	return m, m.resolveCmd(p.ref, p.ep, req, h)
 }
 
@@ -719,11 +757,11 @@ func (m *Model) applyDownloadSnapshot() bool {
 		case download.StateDone:
 			// Файл з'явився на диску — кеш папки більше не описує правду.
 			m.resetSavedScratch()
-			m.setStatus(statusSuccess, fmt.Sprintf(i18n.TuiDlSaved, p.Episode, i18n.QualityLabel(p.Height), i18n.Bytes(p.Bytes)))
+			m.setStatus(statusSuccess, fmt.Sprintf(i18n.TuiDlSaved, m.episodeLabel(p.Ref, p.Episode), i18n.QualityLabel(p.Height), i18n.Bytes(p.Bytes)))
 		case download.StateFailed:
-			m.setStatus(statusWarning, fmt.Sprintf(i18n.TuiDlFailed, p.Episode, m.errorText(p.Err)))
+			m.setStatus(statusWarning, fmt.Sprintf(i18n.TuiDlFailed, m.episodeLabel(p.Ref, p.Episode), m.errorText(p.Err)))
 		case download.StateCancelled:
-			m.setStatus(statusInfo, fmt.Sprintf(i18n.TuiDlCancelled, p.Episode))
+			m.setStatus(statusInfo, fmt.Sprintf(i18n.TuiDlCancelled, m.episodeLabel(p.Ref, p.Episode)))
 		}
 	}
 	m.downloads = next

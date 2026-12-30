@@ -29,7 +29,7 @@ func (a *app) cmdContinue(ctx context.Context, dryRun bool) int {
 		if name == "" {
 			name = ref.Slug
 		}
-		outf(i18n.TuiContinuePfx+"\n", name, ep)
+		outln(i18n.ContinueTitle(eng.IsFilm(ref), name, ep))
 		return a.cmdPlay(ctx, titleID(ref), ep, dryRun)
 	}
 	fail(a.json, i18n.CodeNothingToContinue, i18n.MsgNothingToContinue)

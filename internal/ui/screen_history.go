@@ -2,7 +2,6 @@ package ui
 
 import (
 	tea "charm.land/bubbletea/v2"
-	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -35,14 +34,15 @@ func (m *Model) historyRows() []item {
 		if p.Completed {
 			icon = m.ic.Done
 		}
+		meta := []string{m.episodeLabel(t.Sources[0], p.Episode)}
+		if !m.isFilm(t.Sources[0]) {
+			meta = append(meta, i18n.Episodes(group.count))
+		}
+		meta = append(meta, humanDate(p.WatchedAt, now))
 		items = append(items, item{
-			icon:  icon,
-			title: titleName(t),
-			meta: strings.Join([]string{
-				fmt.Sprintf(i18n.TuiEpisodeNo, p.Episode),
-				i18n.Episodes(group.count),
-				humanDate(p.WatchedAt, now),
-			}, " · "),
+			icon:    icon,
+			title:   titleName(t),
+			meta:    strings.Join(meta, metaSep),
 			role:    "history",
 			payload: payloadResume{ref: t.Sources[0], ep: p.Episode},
 		})

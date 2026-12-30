@@ -32,6 +32,36 @@ func Episodes(n int) string {
 	return fmt.Sprintf("%d %s", n, plural(n, "серія", "серії", "серій"))
 }
 
+// EpisodeLabel — як назвати серію людині: «Серія 5», а для фільму — «Фільм».
+func EpisodeLabel(film bool, n int) string {
+	if film {
+		return TuiFilm
+	}
+	return fmt.Sprintf(TuiEpisodeNo, n)
+}
+
+// EpisodeLabelPad — EpisodeLabel для списку: номери вирівняно за width.
+func EpisodeLabelPad(film bool, width, n int) string {
+	if film {
+		return TuiFilm
+	}
+	return fmt.Sprintf(TuiEpisodeNoPad, width, n)
+}
+
+// EpisodeOf — серія разом із назвою. Номер першим: довгу назву обрізає, а в черзі
+// на сезон рядки відрізняються саме ним.
+func EpisodeOf(film bool, n int, title string) string {
+	return EpisodeLabel(film, n) + " · " + title
+}
+
+// ContinueTitle — рядок «Продовжити»: «Назва · серія 5», а для фільму — сама назва.
+func ContinueTitle(film bool, title string, n int) string {
+	if film {
+		return title
+	}
+	return fmt.Sprintf(tuiContinuePfx, title, n)
+}
+
 // NewEpisodes форматує кількість нових серій за українським правилом множини.
 func NewEpisodes(n int) string {
 	return fmt.Sprintf("+%d %s", n, plural(n, "нова серія", "нові серії", "нових серій"))

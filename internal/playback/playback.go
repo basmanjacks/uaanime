@@ -38,10 +38,11 @@ type Engine struct {
 	Player           player.Player
 	PlayerFallback   bool
 	Autoplay         bool
-	// DownloadDir — папка збережених серій (знімок конфігу). Пише лише
-	// горутина Update (екран налаштувань), як і Prefs; фонові команди читають
-	// її зі знімка в Hints, а не з поля рушія.
+	// DownloadDir і FilmsDir — папки збережених серій і фільмів (знімок
+	// конфігу). Пише їх лише горутина Update (екран налаштувань), як і Prefs;
+	// фонові команди читають потрібну зі знімка в Hints, а не з полів рушія.
 	DownloadDir string
+	FilmsDir    string
 	// JournalInterval — крок семплювання позиції під час Run; 0 означає
 	// defaultJournalInterval. Поле, а не пакетна змінна, щоб тести інших
 	// пакетів не чекали 5 с на перший запис журналу.
@@ -302,8 +303,10 @@ type Hints struct {
 	// фоні, а Engine.Prefs може змінити екран налаштувань на Update-горутині:
 	// копія в підказках замість читання поля рушія — і гонки немає.
 	Prefs library.Prefs
-	// DownloadDir — знімок Engine.DownloadDir з тієї ж причини, що й Prefs.
+	// DownloadDir — знімок Engine.DirFor(ref) з тієї ж причини, що й Prefs.
 	DownloadDir string
+	// Film — у тайтлу одна серія й один варіант перегляду (див. provider.IsFilm).
+	Film bool
 	// NoLocal — не заглядати на диск. Нуль означає «локальний файл дозволено»,
 	// бо це поведінка за замовчуванням для всіх, хто грає. true ставить лише
 	// завантажувач: інакше після збереженого 720p неможливо було б докачати
@@ -311,10 +314,30 @@ type Hints struct {
 	NoLocal bool
 }
 
+// IsFilm — чи веде ref на фільм. async-safe.
+func (e *Engine) IsFilm(ref provider.TitleRef) bool { return provider.IsFilm(e.Provider, ref) }
+
+// DirFor — папка, у якій лежить збережене цього тайтлу і куди писати нове.
+// sync: читає поля, які міняє екран налаштувань.
+func (e *Engine) DirFor(ref provider.TitleRef) string {
+	if e.IsFilm(ref) {
+		return e.FilmsDir
+	}
+	return e.DownloadDir
+}
+
+// mediaTitle — заголовок вікна плеєра: «Назва · 5», а для фільму — сама назва.
+func (h Hints) mediaTitle(name string, ep int) string {
+	if h.Film {
+		return name
+	}
+	return fmt.Sprintf("%s · %d", name, ep)
+}
+
 // ResolveHints знімає з бібліотеки все, що потрібно ResolveWith.
 // sync: читає Lib.
 func (e *Engine) ResolveHints(ref provider.TitleRef, ep int) Hints {
-	h := Hints{Name: ref.Name, Prefs: e.Prefs, DownloadDir: e.DownloadDir}
+	h := Hints{Name: ref.Name, Prefs: e.Prefs, DownloadDir: e.DirFor(ref), Film: e.IsFilm(ref)}
 	title := e.Lib.TitleByRef(ref)
 	if title == nil {
 		return h
@@ -457,7 +480,7 @@ func (e *Engine) ResolveWith(ctx context.Context, ref provider.TitleRef, ep int,
 			HostID:     ex.ID(),
 			StartSec:   h.StartSec,
 			Name:       name,
-			MediaTitle: fmt.Sprintf("%s · %d", name, ep),
+			MediaTitle: h.mediaTitle(name, ep),
 			Candidates: e.playableWithLocal(candidates, files),
 			Playable:   library.ReleaseChoices(e.playableWithLocal(sources, files)),
 			Failed:     library.ReleaseChoices(failed),
@@ -843,7 +866,11 @@ func (e *Engine) RunWithObserver(ctx context.Context, res *Resolved, titleID str
 		return player.EndError, fmt.Errorf("%w: %w", errs.ErrPlayerStart, err)
 	}
 	defer sess.Close()
-	e.Live.set(sess, res.Ref, res.Name, res.Episode, res.Source.Studio, res.Source.Kind)
+	episode := res.Episode
+	if e.IsFilm(res.Ref) {
+		episode = 0
+	}
+	e.Live.set(sess, res.Ref, res.Name, episode, res.Source.Studio, res.Source.Kind)
 	defer e.Live.clear()
 
 	ticker := time.NewTicker(e.journalInterval())

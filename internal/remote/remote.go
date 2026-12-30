@@ -53,7 +53,7 @@ type Status struct {
 	SessionRemaining int     `json:"session_remaining"`
 	Playing          bool    `json:"playing"`
 	Title            string  `json:"title"`
-	Episode          int     `json:"episode"`
+	Episode          int     `json:"episode"` // 0 — фільм
 	PositionSec      float64 `json:"position_sec"`
 	DurationSec      float64 `json:"duration_sec"`
 	Paused           bool    `json:"paused"`

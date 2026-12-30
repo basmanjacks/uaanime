@@ -30,7 +30,7 @@ func (m *Model) searchCmd(q string, page, req int) tea.Cmd {
 	eng := m.eng
 	return asyncCmd(30*time.Second, func(ctx context.Context) tea.Msg {
 		p, err := eng.Provider.Search(ctx, q, page)
-		return searchDoneMsg{cards: p.Titles, hasMore: p.HasMore, page: page, err: err, req: req}
+		return searchDoneMsg{cards: p.Titles, hasMore: p.HasMore, partial: p.Partial, page: page, err: err, req: req}
 	})
 }
 

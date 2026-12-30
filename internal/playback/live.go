@@ -65,7 +65,7 @@ const VolumeUnknown = -1.0
 type Snapshot struct {
 	Playing          bool
 	Title            string
-	Episode          int
+	Episode          int // 0 — фільм: номера серії немає
 	PositionSec      float64
 	DurationSec      float64
 	Paused           bool

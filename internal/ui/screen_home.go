@@ -101,7 +101,7 @@ func (m *Model) bookmarkRows() []item {
 			continue
 		}
 		status := m.titleStatus(t)
-		meta, badge, warn := statusMeta(status)
+		meta, badge, warn := m.titleMeta(t, status)
 		if !m.newsDisabled[e.TitleID] {
 			news := m.eng.Lib.PreferredFresh(e.TitleID, m.titleEpisodes(t), m.eng.Prefs)
 			if n := news.Preferred + news.SubOnly; n > 0 {
@@ -161,10 +161,11 @@ func (m *Model) continueRows(limit int) []item {
 		if !ok {
 			continue
 		}
+		film := m.isFilm(t.Sources[0])
 		it := item{
 			icon:       m.ic.Play,
-			title:      fmt.Sprintf(i18n.TuiContinuePfx, titleName(t), ep),
-			tail:       fmt.Sprintf(i18n.TuiContinuePfx, "", ep),
+			title:      i18n.ContinueTitle(film, titleName(t), ep),
+			tail:       i18n.ContinueTitle(film, "", ep),
 			iconAccent: true,
 			payload:    payloadResume{ref: t.Sources[0], ep: ep},
 		}
@@ -174,7 +175,9 @@ func (m *Model) continueRows(limit int) []item {
 		// У якій озвучці відкриється плеєр — видно ще до Enter. Токен типу
 		// в бейджі живе найдовше при обрізанні; саби без запиту — червоним.
 		pin := m.pinFor(t.ID)
-		if chosen := m.willPlay(episodes, ep, pin); chosen != nil {
+		if film {
+			it.badge = i18n.TuiFilm
+		} else if chosen := m.willPlay(episodes, ep, pin); chosen != nil {
 			if it.meta != "" {
 				it.meta += metaSep
 			}
@@ -240,7 +243,7 @@ func (m *Model) catalogRows() []item {
 			}
 			items = append(items, item{
 				title:   c.Name,
-				meta:    cardMeta(c),
+				meta:    cardMeta(c, false),
 				role:    "cat:" + string(kind),
 				payload: payloadTitle{ref: c.TitleRef, epAired: c.EpAired},
 			})
@@ -342,6 +345,14 @@ func newsBadge(news library.FreshNews) (badge string, warn bool) {
 	default:
 		return fmt.Sprintf(i18n.TuiFreshMixed, fmt.Sprintf(i18n.TuiStudioNews, news.Preferred, news.Studio), news.SubOnly), false
 	}
+}
+
+// titleMeta — statusMeta тайтлу; фільму кількість серій і новинки не потрібні.
+func (m *Model) titleMeta(t *library.LocalTitle, s library.Status) (meta, badge string, warn bool) {
+	if len(t.Sources) > 0 && m.isFilm(t.Sources[0]) {
+		s.Total, s.Fresh = 0, 0
+	}
+	return statusMeta(s)
 }
 
 // refreshHome перебудовує домівку після фонового оновлення, лишаючи курсор

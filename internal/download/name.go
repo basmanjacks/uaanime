@@ -41,6 +41,8 @@ type Parts struct {
 	Ext     string
 	// Season > 0 — plex-розкладка: номер серії пишеться як «S02E05».
 	Season int
+	// Film — номера серії в імені немає, а невідоме озвучення («Мікс») не пишеться.
+	Film bool
 }
 
 // FolderName — ім'я папки тайтлу всередині папки завантажень. Людське:
@@ -56,7 +58,7 @@ func FolderName(title string) string {
 // Filename — «<Назва> - 05 - <Студія> [<Тип>, 1080p].ts», а з Season —
 // «<Серіал> - S02E05 - <Студія> [<Тип>, 1080p].ts». Порядок частин
 // обрано так, щоб сортування за іменем у файловому менеджері давало серії по
-// порядку, а варіанти однієї серії стояли поруч.
+// порядку, а варіанти однієї серії стояли поруч. Фільм — «<Назва> [1080p].ts».
 //
 // Назва ріжеться під ліміт, суфікс — ні: без номера серії й якості файл
 // перестає бути впізнаваним, а обрізана назва лишається впізнаваною.
@@ -67,14 +69,20 @@ func Filename(p Parts) string {
 	}
 	studio := sanitise(p.Studio, maxFileBytes)
 	ext := normExt(p.Ext)
-	ep := episodeToken(p.Episode)
-	if p.Season > 0 {
-		ep = fmt.Sprintf("S%02dE%s", p.Season, ep)
+	ep, kind := " - "+episodeToken(p.Episode), p.Kind
+	switch {
+	case p.Film:
+		ep = ""
+		if kind == provider.KindMulti {
+			kind = ""
+		}
+	case p.Season > 0:
+		ep = fmt.Sprintf(" - S%02dE%s", p.Season, episodeToken(p.Episode))
 	}
-	tag := bracketTag(p.Kind, p.Height)
+	tag := bracketTag(kind, p.Height)
 
 	// Бюджет назви = ліміт мінус усе, що не ріжеться.
-	budget := maxFileBytes - len(" - ") - len(ep) - len(tag) - len(ext)
+	budget := maxFileBytes - len(ep) - len(tag) - len(ext)
 	if studio != "" {
 		// Студію ріжемо лише тоді, коли інакше назві не лишається місця.
 		if room := budget - len(" - ") - minTitleBytes; len(studio) > room {
@@ -89,7 +97,7 @@ func Filename(p Parts) string {
 	if title == "" {
 		title = untitledName
 	}
-	return title + " - " + ep + mid + tag + ext
+	return title + ep + mid + tag + ext
 }
 
 // Path — повний шлях медіафайла. folder — ім'я папки тайтлу; FolderFor віддає

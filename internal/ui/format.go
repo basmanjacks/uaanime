@@ -32,8 +32,8 @@ type metaPart struct {
 // cardMeta — другий рядок картки пошуку: рік, серії, оцінка, озвучення, студії.
 // Порядок сталий, бо саме за позицією око знаходить потрібне поле; порожні
 // поля просто зникають, а не лишають дірку в роздільниках.
-func cardMeta(c provider.TitleCard) string {
-	parts := cardMetaParts(c)
+func cardMeta(c provider.TitleCard, film bool) string {
+	parts := cardMetaParts(c, film)
 	texts := make([]string, len(parts))
 	for i, part := range parts {
 		texts[i] = part.text
@@ -41,14 +41,18 @@ func cardMeta(c provider.TitleCard) string {
 	return strings.Join(texts, metaSep)
 }
 
-func cardMetaParts(c provider.TitleCard) []metaPart {
+// cardMetaParts: у фільму замість року й серій стоїть «Фільм» — рік уже в назві, а
+// в спільному списку з аніме важливо, що це саме фільм.
+func cardMetaParts(c provider.TitleCard, film bool) []metaPart {
 	parts := make([]metaPart, 0, 4+maxCardStudios)
-	if c.Year > 0 {
+	if c.Year > 0 && !film {
 		parts = append(parts, metaPart{text: strconv.Itoa(c.Year), kind: metaYear})
 	}
 	// Провайдер уже дав людський рядок («28 з 28») — беремо його; інакше
 	// збираємо з кількості вийшлих серій за правилом множини.
 	switch {
+	case film:
+		parts = append(parts, metaPart{text: i18n.TuiFilm, kind: metaCount})
 	case c.Episodes != "":
 		parts = append(parts, metaPart{text: c.Episodes, kind: metaCount})
 	case c.EpAired > 0:
@@ -131,6 +135,9 @@ func (m *Model) remainingLabel() string {
 // remainingParts — те саме двома частинами: [«залишилось 8 серій», «3 год 20 хв»].
 // Заголовок відкидає їх окремо: оцінка часу дешевша за кількість серій.
 func (m *Model) remainingParts() []string {
+	if m.isFilm(m.ref) {
+		return nil
+	}
 	episodes, ok := m.currentEpisodes()
 	if !ok {
 		return nil

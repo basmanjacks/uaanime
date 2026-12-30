@@ -234,7 +234,7 @@ func (m *Model) publishPlaylist() {
 	}
 	live := m.eng.Live
 	episodes, ok := m.currentEpisodes()
-	if !ok {
+	if !ok || m.isFilm(m.ref) { // у фільму обирати серію нема з чого
 		live.ClearPlaylist()
 		return
 	}

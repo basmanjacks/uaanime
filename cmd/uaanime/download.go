@@ -125,6 +125,7 @@ type downloadSession struct {
 	// ctx — сигнальний контекст команди: єдина причина зупинитися — Ctrl+C.
 	ctx      context.Context
 	ref      provider.TitleRef
+	film     bool
 	dir      string
 	meta     download.TitleMeta
 	eng      *playback.Engine
@@ -173,11 +174,12 @@ func (a *app) newDownloadSession(sigCtx context.Context, id string, isRange bool
 	if !ok {
 		return nil, 2
 	}
-	dir, ok := downloadTargetDir(opt.dir, a.cfg.DownloadDir)
+	film := a.provider.IsFilm(ref)
+	dir, ok := a.targetDir(opt, film)
 	if !ok {
 		return nil, usageError(a.json)
 	}
-	if opt.layout == download.LayoutAuto {
+	if opt.layout == download.LayoutAuto && !film {
 		if _, err := download.AutoLayout(dir, ref); err != nil {
 			a.printCommandError(err)
 			return nil, 1
@@ -196,23 +198,17 @@ func (a *app) newDownloadSession(sigCtx context.Context, id string, isRange bool
 		}
 	}
 	nameCtx, cancelName := context.WithTimeout(sigCtx, nameTimeout)
-	if informer, ok := a.provider.(provider.Informer); ok {
-		if ref.Name == "" || meta.OriginalName == "" || meta.Year == 0 {
-			if info, err := informer.Info(nameCtx, ref); err == nil {
-				if ref.Name == "" {
-					ref.Name = info.Name
-				}
-				if meta.OriginalName == "" {
-					meta.OriginalName = info.OriginalName
-				}
-				if meta.Year == 0 {
-					meta.Year = info.Year
-				}
+	if ref.Name == "" || meta.OriginalName == "" || meta.Year == 0 {
+		if info, err := a.provider.Info(nameCtx, ref); err == nil {
+			if ref.Name == "" {
+				ref.Name = info.Name
 			}
-		}
-	} else if namer, ok := a.provider.(provider.Namer); ok && ref.Name == "" {
-		if name, err := namer.TitleName(nameCtx, ref); err == nil {
-			ref.Name = name
+			if meta.OriginalName == "" {
+				meta.OriginalName = info.OriginalName
+			}
+			if meta.Year == 0 {
+				meta.Year = info.Year
+			}
 		}
 	}
 	cancelName()
@@ -237,6 +233,7 @@ func (a *app) newDownloadSession(sigCtx context.Context, id string, isRange bool
 	return &downloadSession{
 		ctx:      sigCtx,
 		ref:      ref,
+		film:     film,
 		dir:      dir,
 		meta:     meta,
 		eng:      eng,
@@ -284,6 +281,7 @@ func (a *app) downloadEpisode(s *downloadSession, ep int, req episodeRequest) (d
 		Release:      hints.Release,
 		Height:       quality,
 		Dir:          s.dir,
+		Film:         s.film,
 		Layout:       s.opt.layout,
 		Meta:         s.meta,
 		Resolve:      resolve,
@@ -372,7 +370,7 @@ func (a *app) downloadRange(s *downloadSession, first, last int) int {
 		if a.json {
 			printJSONLine(rangeFailure{ID: titleID(s.ref), Episode: ep, Error: body})
 		} else {
-			errf(i18n.MsgDownloadEpisodeFailed+"\n", ep, body.Message)
+			errf(i18n.MsgDownloadEpisodeFailed+"\n", i18n.EpisodeLabel(s.film, ep), body.Message)
 		}
 		if cancelled || !s.opt.keepGoing {
 			break
@@ -437,7 +435,7 @@ func (a *app) cmdDownloadDryRun(id string, first, last int, isRange bool, opt op
 	}
 	dir := ""
 	if opt.replace {
-		if dir, ok = downloadTargetDir(opt.dir, a.cfg.DownloadDir); !ok {
+		if dir, ok = a.targetDir(opt, a.provider.IsFilm(ref)); !ok {
 			return usageError(a.json)
 		}
 	}
@@ -499,7 +497,7 @@ func (a *app) cmdDownloadDryRun(id string, first, last int, isRange bool, opt op
 		return printJSON(results)
 	}
 	for _, r := range results {
-		outf(i18n.MsgDownloadDryRunEpisode+"\n", r.Episode)
+		outf(i18n.MsgDownloadDryRunEpisode+"\n", i18n.EpisodeLabel(a.provider.IsFilm(ref), r.Episode))
 		if r.err != nil {
 			outf("  %s\n", r.Error.Message)
 			continue
@@ -676,7 +674,7 @@ func (a *app) watchDownload(ctx context.Context, mgr *download.Manager, jobID in
 			pr.clear()
 			return downloadResult{}, p.Err
 		}
-		pr.print(p)
+		pr.print(i18n.EpisodeLabel(a.provider.IsFilm(p.Ref), p.Episode), p)
 		progress.emit(p)
 
 		select {
@@ -708,6 +706,11 @@ func jobProgress(mgr *download.Manager, id int64) (download.Progress, bool) {
 
 func roundSeconds(d time.Duration) float64 {
 	return math.Round(d.Seconds()*100) / 100
+}
+
+// targetDir — папка команди: --dir, інакше налаштована для фільмів чи для аніме.
+func (a *app) targetDir(opt options, film bool) (string, bool) {
+	return downloadTargetDir(opt.dir, a.cfg.DirFor(film))
 }
 
 // downloadTargetDir обирає папку: --dir важливіший за налаштування. Шлях із
@@ -747,7 +750,7 @@ func newProgressPrinter(jsonOut bool) *progressPrinter {
 	return &progressPrinter{quiet: jsonOut, tty: stdoutIsTTY()}
 }
 
-func (p *progressPrinter) print(pr download.Progress) {
+func (p *progressPrinter) print(label string, pr download.Progress) {
 	if p.quiet || pr.State != download.StateRunning {
 		return
 	}
@@ -759,7 +762,7 @@ func (p *progressPrinter) print(pr download.Progress) {
 		return
 	}
 	p.last = time.Now()
-	line := progressLine(pr)
+	line := progressLine(label, pr)
 	if !p.tty {
 		outln(line)
 		return
@@ -844,7 +847,7 @@ func (r *progressReporter) emit(p download.Progress) {
 	_ = enc.Encode(line)
 }
 
-func progressLine(p download.Progress) string {
+func progressLine(label string, p download.Progress) string {
 	total := "?"
 	percent := 0
 	if p.Total > 0 {
@@ -859,7 +862,7 @@ func progressLine(p download.Progress) string {
 		}
 	}
 	return fmt.Sprintf(i18n.MsgDownloadProgress,
-		p.Episode, i18n.QualityLabel(p.Height), percent,
+		label, i18n.QualityLabel(p.Height), percent,
 		i18n.Bytes(p.Bytes), total, i18n.Bytes(int64(p.BytesPerSec)), eta)
 }
 

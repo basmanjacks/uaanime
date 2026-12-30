@@ -4,7 +4,7 @@ package i18n
 // (download.go). Окремий файл навмисно: словник CLI і словник TUI ростуть
 // різними руками, і дві правки в одному файлі — це конфлікт на рівному місці.
 const (
-	TuiDlReleaseTitle   = "Завантажити серію %d · обери переклад"
+	TuiDlReleaseTitle   = "Завантажити · %s · обери переклад"
 	TuiDlSelected       = "вибрано для завантаження"
 	TuiDlOtherSaved     = "інший переклад на диску"
 	TuiDlUnknownRelease = "переклад невідомий"
@@ -24,7 +24,7 @@ const (
 	TuiDlQueueCleared   = "Чергу очищено: %s"
 	TuiActionSaveRest   = "ця й наступні (%d)"
 	TuiActionClearQueue = "очистити чергу"
-	TuiDlAlreadyQueued  = "Серія %d уже в черзі в цьому перекладі й якості"
+	TuiDlAlreadyQueued  = "%s уже в черзі в цьому перекладі й якості"
 	// TuiDlPathInvalid — шлях не абсолютний: відносний шлях означав би різні
 	// папки залежно від того, звідки запустили застосунок.
 	TuiDlPathInvalid = "Потрібен повний шлях, наприклад ~/Movies/uaanime"

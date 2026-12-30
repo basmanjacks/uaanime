@@ -161,7 +161,8 @@ function render(st) {
   dur = Number(st.duration_sec) || 0;
   const v = Number(st.volume_pct);
   $("title").textContent = st.title || L("idle");
-  $("ep").textContent = L("episode").replace("%d", st.episode) + (st.studio ? " · " + st.studio : "");
+  const episode = st.episode ? L("episode").replace("%d", st.episode) : ""; // у фільму номера немає
+  $("ep").textContent = [episode, st.studio].filter(Boolean).join(" · ");
   $("time").textContent = mmss(p) + " / " + mmss(dur);
   // Гучності може не бути зовсім (плеєр мовчить) — тоді рядок порожній, бо
   // нуль тут читався б як «звук вимкнено».

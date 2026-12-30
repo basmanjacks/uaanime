@@ -1,8 +1,6 @@
 package playback
 
 import (
-	"fmt"
-
 	"github.com/basmanjacks/uaanime/internal/download"
 	"github.com/basmanjacks/uaanime/internal/extractor"
 	"github.com/basmanjacks/uaanime/internal/library"
@@ -56,6 +54,9 @@ func (e *Engine) preferredLocal(ref provider.TitleRef, ep int, h Hints, title do
 	known := append([]provider.Source(nil), sources...)
 	memo, hasFreshEvidence := e.cachedSources(ref, ep)
 	known = append(known, memo...)
+	// Фільм має один варіант на сайті: збережений файл — саме він, і йти в
+	// мережу по підтвердження не треба (інакше фільм із диска не грав би офлайн).
+	hasFreshEvidence = hasFreshEvidence || h.Film
 	if e.Store != nil {
 		episodes, fresh, found := e.Store.LoadEpisodes(ref)
 		if found {
@@ -124,7 +125,7 @@ func resolvedFile(ref provider.TitleRef, ep int, h Hints, savedName string, f do
 	stream, streams := localStream(f)
 	source := provider.Source{Episode: ep, Studio: f.Studio, Kind: f.Kind}
 	return &Resolved{Ref: ref, Episode: ep, Local: true, Pin: library.Pin{Studio: h.StudioPin, Kind: h.KindPin}, Prefs: h.Prefs,
-		HostID: localHostID, StartSec: h.StartSec, Name: name, MediaTitle: fmt.Sprintf("%s · %d", name, ep), Source: source,
+		HostID: localHostID, StartSec: h.StartSec, Name: name, MediaTitle: h.mediaTitle(name, ep), Source: source,
 		Stream: stream, Streams: streams, Playable: []provider.Source{source}}
 }
 

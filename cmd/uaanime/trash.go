@@ -83,7 +83,7 @@ func (a *app) cmdRemove(id, episodes string, opt options) int {
 	if !ok {
 		return 2
 	}
-	dir, ok := downloadTargetDir(opt.dir, a.cfg.DownloadDir)
+	dir, ok := a.targetDir(opt, a.provider.IsFilm(ref))
 	if !ok {
 		return usageError(a.json)
 	}
@@ -106,14 +106,18 @@ func (a *app) cmdRemove(id, episodes string, opt options) int {
 		outf(i18n.MsgRemoveKept+"\n", path)
 	}
 	if !opt.dryRun {
-		outf(i18n.MsgRemovedID+"\n", res.TrashID)
+		id := res.TrashID
+		if opt.dir == "" && a.provider.IsFilm(ref) {
+			id += " --films" // кошик фільмів — у їхній папці
+		}
+		outf(i18n.MsgRemovedID+"\n", id)
 	}
 	return 0
 }
 
 // cmdTrash — `trash list | restore <id> | purge [<id>|--expired]`.
 func (a *app) cmdTrash(args []string, opt options) int {
-	dir, ok := downloadTargetDir(opt.dir, a.cfg.DownloadDir)
+	dir, ok := a.targetDir(opt, opt.films)
 	if !ok {
 		return usageError(a.json)
 	}
@@ -153,18 +157,21 @@ func (a *app) trashList(dir string) int {
 		if name == "" {
 			name = it.Ref.Slug
 		}
-		outf("%s\t%s\t%s\t%s\t%s\n", it.ID, name, i18n.EpisodeList(trashedEpisodes(it.Files)), i18n.Bytes(it.Bytes),
+		outf("%s\t%s\t%s\t%s\t%s\n", it.ID, name, a.trashedEpisodes(it), i18n.Bytes(it.Bytes),
 			it.Created.Add(download.TrashTTL).Local().Format("2006-01-02 15:04"))
 	}
 	return 0
 }
 
-func trashedEpisodes(files []download.TrashedFile) []int {
-	out := make([]int, 0, len(files))
-	for _, f := range files {
-		out = append(out, f.Episode)
+func (a *app) trashedEpisodes(it download.TrashItem) string {
+	if a.provider.IsFilm(it.Ref) {
+		return i18n.TuiFilm
 	}
-	return out
+	nums := make([]int, 0, len(it.Files))
+	for _, f := range it.Files {
+		nums = append(nums, f.Episode)
+	}
+	return i18n.EpisodeList(nums)
 }
 
 func (a *app) trashRestore(dir, id string, dryRun bool) int {

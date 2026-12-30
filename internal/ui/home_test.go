@@ -674,7 +674,7 @@ func TestHomeManuallyMarkedTitleShowsRemaining(t *testing.T) {
 		t.Errorf("badge = %q, want empty: серія 9 вийшла ще до закладки", row.badge)
 	}
 	rows := sectionRows(t, m, i18n.TuiBlockContinue)
-	if len(rows) != 1 || rows[0].title != fmt.Sprintf(i18n.TuiContinuePfx, ref.Name, 9) {
+	if len(rows) != 1 || rows[0].title != i18n.ContinueTitle(false, ref.Name, 9) {
 		t.Fatalf("«%s» = %+v, want серію 9", i18n.TuiBlockContinue, rows)
 	}
 }

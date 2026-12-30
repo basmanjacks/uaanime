@@ -16,10 +16,11 @@ func (m *Model) searchRows() []item {
 	m.resetSavedScratch()
 	items := make([]item, 0, len(m.cards)+1)
 	for _, c := range m.cards {
+		film := m.isFilm(c.TitleRef)
 		items = append(items, item{
 			title:     c.Name,
-			meta:      cardMeta(c),
-			metaParts: cardMetaParts(c),
+			meta:      cardMeta(c, film),
+			metaParts: cardMetaParts(c, film),
 			badge:     m.titleStateBadge(c.TitleRef),
 			payload:   payloadTitle{ref: c.TitleRef, epAired: c.EpAired},
 		})
@@ -78,7 +79,7 @@ func (m *Model) titleStateBadge(ref provider.TitleRef) string {
 	if entry == nil || entry.Hidden {
 		return ""
 	}
-	meta, _, _ := statusMeta(m.titleStatus(title))
+	meta, _, _ := m.titleMeta(title, m.titleStatus(title))
 	return meta
 }
 
@@ -86,6 +87,9 @@ func (m *Model) titleStateBadge(ref provider.TitleRef) string {
 // Курсор при довантаженні стає на перший нововантажений рядок: людина натиснула
 // «показати ще» саме заради нього, повертати її на початок списку — образливо.
 func (m *Model) applySearchPage(msg searchDoneMsg) tea.Cmd {
+	if msg.partial {
+		m.setStatus(statusWarning, i18n.TuiSearchPartial)
+	}
 	if msg.page <= 1 {
 		m.cards, m.page, m.hasMore = msg.cards, 1, msg.hasMore
 		if len(m.cards) == 0 {

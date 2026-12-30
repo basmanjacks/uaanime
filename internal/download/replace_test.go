@@ -3,6 +3,7 @@ package download
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -395,5 +396,35 @@ func TestParseProbe(t *testing.T) {
 	wantErr(t, err, errs.ErrFileDamaged)
 	if got, err := parseProbe([]byte(`{"streams":[{"height":720}],"format":{}}`)); err != nil || got.DurationSec != 0 {
 		t.Fatalf("без тривалості = %+v, %v", got, err)
+	}
+}
+
+// Фільм лягає в «<Назва>/<Назва> [якість]» за будь-якої розкладки, і заміна
+// якості лишає один файл на тому самому місці.
+func TestFilmIgnoresLayout(t *testing.T) {
+	b := newReplaceBench(t)
+	ref := provider.TitleRef{Provider: "films", Slug: "307-home", Name: "Сам удома (1990)"}
+	for _, step := range []struct {
+		layout Layout
+		mode   ReplaceMode
+		height int
+	}{
+		{LayoutPlex, ReplaceNone, 480},
+		{LayoutAuto, ReplaceEpisode, 720},
+		{"", ReplaceLower, 1080},
+	} {
+		j := as(jobFor(b.dir, ref, 1, step.height, b.hls.URL()), "", provider.KindMulti)
+		j.Film, j.Layout, j.Replace = true, step.layout, step.mode
+		p, err := b.run(t, j)
+		if err != nil || p.State != StateDone || p.ReplaceErr != nil {
+			t.Fatalf("%+v: run = %+v, %v", step, p, err)
+		}
+		want := filepath.Join(b.dir, ref.Name, fmt.Sprintf("%s [%dp].ts", ref.Name, step.height))
+		if p.Path != want {
+			t.Fatalf("%+v: шлях %q, очікував %q", step, p.Path, want)
+		}
+		if saved := Saved(b.dir, ref)[1]; len(saved) != 1 || saved[0].Path != want || saved[0].Height != step.height {
+			t.Fatalf("%+v: збережене = %+v", step, saved)
+		}
 	}
 }

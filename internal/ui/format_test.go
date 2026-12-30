@@ -14,6 +14,7 @@ func TestCardMeta(t *testing.T) {
 	tests := []struct {
 		name string
 		card provider.TitleCard
+		film bool
 		want string
 	}{
 		{
@@ -45,11 +46,17 @@ func TestCardMeta(t *testing.T) {
 			card: provider.TitleCard{Rating: 8, HasDub: true},
 			want: "★ 8.0 · Дуб",
 		},
+		{
+			name: "film: рік уже в назві",
+			card: provider.TitleCard{Year: 1990, EpAired: 1, EpTotal: 1, Rating: 7.6},
+			film: true,
+			want: "Фільм · ★ 7.6",
+		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := cardMeta(test.card); got != test.want {
+			if got := cardMeta(test.card, test.film); got != test.want {
 				t.Fatalf("cardMeta() = %q, want %q", got, test.want)
 			}
 		})
@@ -93,7 +100,7 @@ func TestCardMetaParts(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			got := cardMetaParts(test.card)
+			got := cardMetaParts(test.card, false)
 			if len(got) != len(test.want) {
 				t.Fatalf("cardMetaParts() = %#v, want %#v", got, test.want)
 			}

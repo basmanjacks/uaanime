@@ -224,6 +224,56 @@ func TestResolveWithNoLocalSkipsDisk(t *testing.T) {
 	}
 }
 
+// filmsStub — провайдер, для якого «films» — фільми.
+type filmsStub struct{ providertest.Stub }
+
+func (filmsStub) IsFilm(ref provider.TitleRef) bool { return ref.Provider == "films" }
+
+// Збережений фільм грає з папки фільмів без мережі, навіть коли кеш серій
+// застарів: другого варіанта, про який варто було б перепитати сайт, немає.
+func TestSavedFilmPlaysOfflineWithStaleCache(t *testing.T) {
+	filmRef := provider.TitleRef{Provider: "films", Slug: "307-home", Name: "Сам удома (1990)"}
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	films := t.TempDir()
+	folder := filepath.Join(films, filmRef.Name)
+	path := download.Path(films, folder, download.Parts{Title: filmRef.Name, Episode: 1, Height: 1080, Ext: ".ts", Film: true})
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("медіа"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := download.WriteMarker(folder, download.Marker{Provider: filmRef.Provider, Slug: filmRef.Slug, Name: filmRef.Name}); err != nil {
+		t.Fatal(err)
+	}
+	if err := download.WriteSidecar(path, download.Sidecar{
+		Provider: filmRef.Provider, Slug: filmRef.Slug, Name: filmRef.Name, Episode: 1, Kind: provider.KindMulti, Height: 1080,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	engine := &Engine{
+		Provider: filmsStub{hostileProvider(t)}, Store: st, Lib: &library.Library{},
+		DownloadDir: t.TempDir(), FilmsDir: films,
+	}
+	res, err := engine.ResolveWith(t.Context(), filmRef, 1, engine.ResolveHints(filmRef, 1), nil)
+	if err != nil {
+		t.Fatalf("ResolveWith: %v", err)
+	}
+	if !res.Local || res.Stream.URL != path {
+		t.Fatalf("Resolved = %+v, очікував файл %q", res, path)
+	}
+	if res.MediaTitle != filmRef.Name {
+		t.Fatalf("MediaTitle = %q, очікував назву без номера", res.MediaTitle)
+	}
+	if h := engine.ResolveHints(localRef, 1); h.Film || h.DownloadDir != engine.DownloadDir {
+		t.Fatalf("аніме отримало підказки фільму: %+v", h)
+	}
+}
+
 // Порожня папка завантажень нічого не змінює: звичайний мережевий шлях.
 func TestResolveWithoutSavedFileGoesToNetwork(t *testing.T) {
 	const streamURL = "https://video.invalid/stream.m3u8"

@@ -14,7 +14,8 @@ type (
 	searchDoneMsg struct {
 		cards   []provider.TitleCard
 		hasMore bool
-		page    int // сторінка, яку просили: 1 замінює список, решта — дозаписує
+		partial bool // одне з джерел не відповіло
+		page    int  // сторінка, яку просили: 1 замінює список, решта — дозаписує
 		err     error
 		req     int
 	}

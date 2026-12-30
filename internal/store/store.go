@@ -209,11 +209,20 @@ func (s *Store) SaveLibrary(lib *library.Library) error {
 // ігнорує, тому старий config.json читається; ключ зникає при першому SaveConfig.
 type Config struct {
 	FavoriteStudio string `json:"favorite_studio,omitempty"`
-	PreferKind     string `json:"prefer_kind,omitempty"` // dub | voiceover | sub
-	Player         string `json:"player,omitempty"`      // vlc | mpv
-	Autoplay       string `json:"autoplay,omitempty"`    // always | never
-	Remote         string `json:"remote,omitempty"`      // on | open | off
-	DownloadDir    string `json:"download_dir,omitempty"`
+	PreferKind     string `json:"prefer_kind,omitempty"`  // dub | voiceover | sub
+	Player         string `json:"player,omitempty"`       // vlc | mpv
+	Autoplay       string `json:"autoplay,omitempty"`     // always | never
+	Remote         string `json:"remote,omitempty"`       // on | open | off
+	DownloadDir    string `json:"download_dir,omitempty"` // аніме
+	FilmsDir       string `json:"films_dir,omitempty"`
+}
+
+// DirFor — папка завантажень для фільмів або для аніме.
+func (c *Config) DirFor(film bool) string {
+	if film {
+		return c.FilmsDir
+	}
+	return c.DownloadDir
 }
 
 func (s *Store) LoadConfig() (*Config, error) {
@@ -267,16 +276,8 @@ func normalizeConfig(cfg *Config) {
 	default:
 		cfg.Remote = "on"
 	}
-	// Шлях чиститься так само, як назва студії: він показується в терміналі,
-	// а в полі вводу (чи в чужому бекапі) могло бути що завгодно, аж до NUL,
-	// з яким syscall відмовив би посеред завантаження.
-	cfg.DownloadDir = filepath.Clean(ExpandHome(provider.CleanText(cfg.DownloadDir)))
-	if !filepath.IsAbs(cfg.DownloadDir) {
-		// Відносний шлях означав би різні папки для різних CWD: те саме
-		// налаштування вело б у випадкове місце, звідки запустили бінар.
-		// Порожній рядок і сміття Clean теж дає сюди («.», «../etc»).
-		cfg.DownloadDir = DefaultDownloadDir()
-	}
+	cfg.DownloadDir = normalizeDir(cfg.DownloadDir, DefaultDownloadDir)
+	cfg.FilmsDir = normalizeDir(cfg.FilmsDir, DefaultFilmsDir)
 	// Навмисно НЕ робимо тут stat/mkdir: normalizeConfig виконується на кожному
 	// LoadConfig, а холодний старт має вкладатися в 100 мс (TestBinaryColdStart);
 	// звернення до ФС (тим паче до мережевого тому) цей бюджет з'їдає.
@@ -371,4 +372,19 @@ func (s *Store) RecoverJournal(lib *library.Library) (bool, error) {
 		return false, err
 	}
 	return true, s.removeJournal()
+}
+
+// normalizeDir: шлях чиститься так само, як назва студії, бо він показується в
+// терміналі, а в полі вводу (чи в чужому бекапі) могло бути що завгодно, аж до
+// NUL, з яким syscall відмовив би посеред завантаження.
+//
+// Відносний шлях означав би різні папки для різних CWD: те саме налаштування
+// вело б у випадкове місце, звідки запустили бінар. Порожній рядок і сміття Clean
+// теж дає сюди («.», «../etc»), і тоді діє типова папка.
+func normalizeDir(dir string, fallback func() string) string {
+	dir = filepath.Clean(ExpandHome(provider.CleanText(dir)))
+	if !filepath.IsAbs(dir) {
+		return fallback()
+	}
+	return dir
 }

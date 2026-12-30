@@ -322,7 +322,7 @@ func TestJourneySearchToPlaybackAndBack(t *testing.T) {
 	m = press(t, m, tr, tea.KeyEsc, "")
 	mustScreen(t, m, screenHome)
 	rows := sectionRows(t, m, i18n.TuiBlockContinue)
-	if len(rows) != 1 || rows[0].title != fmt.Sprintf(i18n.TuiContinuePfx, journeyRef.Name, 3) {
+	if len(rows) != 1 || rows[0].title != i18n.ContinueTitle(false, journeyRef.Name, 3) {
 		t.Errorf("«Продовжити» = %+v, want серію 3", rows)
 	}
 	// Серії 1 і 2 завершені, 3 — на 30 с: у закладках видно, скільки лишилось.
@@ -513,7 +513,7 @@ func TestJourneyMarkWatchedFromEpisodes(t *testing.T) {
 	if got := m.list.SelectedItem().(item); got.badge != i18n.TuiEpDone || got.icon != m.ic.Done {
 		t.Errorf("рядок серії 2 = %+v, want позначку «переглянуто»", got)
 	}
-	if !slices.Contains(tr.statuses, fmt.Sprintf(i18n.TuiEpMarked, 2)) {
+	if !slices.Contains(tr.statuses, fmt.Sprintf(i18n.TuiEpMarked, i18n.EpisodeLabel(false, 2))) {
 		t.Errorf("статус = %q", m.status)
 	}
 
@@ -538,7 +538,7 @@ func TestJourneyMarkWatchedFromEpisodes(t *testing.T) {
 	m = press(t, m, tr, tea.KeyEsc, "")
 	mustScreen(t, m, screenHome)
 	rows := sectionRows(t, m, i18n.TuiBlockContinue)
-	if len(rows) != 1 || rows[0].title != fmt.Sprintf(i18n.TuiContinuePfx, journeyRef.Name, 3) {
+	if len(rows) != 1 || rows[0].title != i18n.ContinueTitle(false, journeyRef.Name, 3) {
 		t.Fatalf("«Продовжити» = %+v, want серію 3", rows)
 	}
 
@@ -551,7 +551,7 @@ func TestJourneyMarkWatchedFromEpisodes(t *testing.T) {
 	if got := m.list.SelectedItem().(item); got.badge == i18n.TuiEpDone || got.icon != m.ic.Pending {
 		t.Errorf("рядок серії 2 після зняття = %+v", got)
 	}
-	if !slices.Contains(tr.statuses, fmt.Sprintf(i18n.TuiEpUnmarked, 2)) {
+	if !slices.Contains(tr.statuses, fmt.Sprintf(i18n.TuiEpUnmarked, i18n.EpisodeLabel(false, 2))) {
 		t.Errorf("статус = %q", m.status)
 	}
 	if lib, err = st.LoadLibrary(); err != nil {

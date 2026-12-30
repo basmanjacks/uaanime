@@ -135,6 +135,25 @@ func TestNormalizeConfigDownloadDir(t *testing.T) {
 	}
 }
 
+// Фільми лежать у власній папці поруч із папкою аніме; зіпсоване значення
+// повертає її типове місце, а не папку аніме.
+func TestConfigFilmsDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_VIDEOS_DIR", "")
+	def := DefaultFilmsDir()
+	if filepath.Dir(def) != filepath.Dir(DefaultDownloadDir()) || def == DefaultDownloadDir() {
+		t.Fatalf("DefaultFilmsDir = %q, очікував сусіда %q", def, DefaultDownloadDir())
+	}
+	for in, want := range map[string]string{"": def, "x/y": def, "~/Кіно/": filepath.Join(home, "Кіно")} {
+		cfg := &Config{DownloadDir: "/tmp/anime", FilmsDir: in}
+		normalizeConfig(cfg)
+		if cfg.DirFor(true) != want || cfg.DirFor(false) != "/tmp/anime" {
+			t.Errorf("FilmsDir %q: фільми %q, аніме %q; очікував %q", in, cfg.DirFor(true), cfg.DirFor(false), want)
+		}
+	}
+}
+
 func TestDefaultConfigHasAbsoluteDownloadDir(t *testing.T) {
 	if got := DefaultConfig().DownloadDir; !filepath.IsAbs(got) {
 		t.Fatalf("DefaultConfig().DownloadDir = %q, очікував абсолютний шлях", got)

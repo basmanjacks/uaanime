@@ -69,7 +69,7 @@ func (m *Model) episodeRows() []item {
 	episodes, _ := m.currentEpisodes()
 	// Одне читання папки завантажень на всю перебудову списку (див. savedFor).
 	saved := m.savedFor(m.ref)
-	width := episodeNumberWidth(episodes)
+	width, film := episodeNumberWidth(episodes), m.isFilm(m.ref)
 	picks := make([]episodePick, len(episodes))
 	for i, ep := range episodes {
 		chosen, cands := library.Pick(library.SourcesFromReleases(ep), pin, m.eng.Prefs)
@@ -83,7 +83,7 @@ func (m *Model) episodeRows() []item {
 	for i, ep := range episodes {
 		it := item{
 			icon:    m.ic.Pending,
-			title:   fmt.Sprintf(i18n.TuiEpisodeNoPad, width, ep.Number),
+			title:   i18n.EpisodeLabelPad(film, width, ep.Number),
 			role:    m.ref.Provider + ":" + m.ref.Slug,
 			payload: payloadEp{num: ep.Number},
 		}

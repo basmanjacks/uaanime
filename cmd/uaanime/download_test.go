@@ -663,7 +663,7 @@ func TestDownloadRangeFailure(t *testing.T) {
 	if n := strings.Count(out, strings.TrimSuffix(i18n.MsgDownloadDone, "%s")); n != 2 {
 		t.Fatalf("stdout має 2 рядки «збережено», є %d: %q", n, out)
 	}
-	mustContain(t, "stderr", errOut, fmt.Sprintf(i18n.MsgDownloadEpisodeFailed, 2, i18n.MsgReleaseUnavailable))
+	mustContain(t, "stderr", errOut, fmt.Sprintf(i18n.MsgDownloadEpisodeFailed, i18n.EpisodeLabel(false, 2), i18n.MsgReleaseUnavailable))
 }
 
 // Ctrl+C зупиняє весь діапазон навіть із --keep-going: поточна серія —

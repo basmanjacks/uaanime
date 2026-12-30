@@ -7,7 +7,7 @@ import "github.com/basmanjacks/uaanime/internal/provider"
 const (
 	MsgUsage = `використання:
   uaanime                              # TUI
-  uaanime search <запит> [--json]
+  uaanime search <запит> [--films] [--json]  # аніме; з --films — фільми
   uaanime info <title-id> [--json]
   uaanime episodes <title-id> [--fresh] [--json]
   uaanime resolve <title-id> <серія> [--studio назва] [--kind тип] [--json]
@@ -22,16 +22,18 @@ const (
                    # субтитри на диску → озвучення
   uaanime upgrade <title-id> [серія|N-M] --quality 1080  # той самий реліз у вищій якості
                    [--dir шлях] [--dry-run] [--keep-going] [--stall-timeout 10m] [--progress] [--json]
-  uaanime downloads [--dir шлях] [--json]  # що вже збережено на диску
+  uaanime downloads [--films|--dir шлях] [--json]  # що вже збережено на диску
   uaanime remove <title-id> <серія|N-M> [--dir шлях] [--dry-run] [--json]  # збережене — у кошик
-  uaanime trash list [--dir шлях] [--json]
-  uaanime trash restore <id> [--dir шлях] [--dry-run] [--json]
-  uaanime trash purge [<id>|--expired [--replaced-limit 10]] [--dir шлях] [--dry-run] [--json]
+  uaanime trash list [--films|--dir шлях] [--json]
+  uaanime trash restore <id> [--films|--dir шлях] [--dry-run] [--json]
+  uaanime trash purge [<id>|--expired [--replaced-limit 10]] [--films|--dir шлях] [--dry-run] [--json]
                    # видалити назавжди; без id — весь кошик
   uaanime doctor [--json]
   uaanime export > backup.json
   uaanime import backup.json
   uaanime version [--json]             # або --version
+  <title-id> фільму — kinovezha:<слаг>; номер серії для нього можна не писати
+  --films                              # папка фільмів замість папки аніме
   --kind dub|voiceover|sub|voiced      # voiced — будь-яке озвучення, без субтитрів
   --layout default|plex|auto           # plex — <Назва>/Season NN/<Назва> - S01E05 - …
   --replace                            # старі файли цієї серії — у кошик, коли нова вже на диску
@@ -41,16 +43,17 @@ const (
   --progress                           # download: JSON-рядки прогресу на stderr
   --debug                              # технічні подробиці помилок
   --json                               # помилки — одним JSON-рядком на stderr`
-	MsgBadEpisode     = "номер серії має бути додатним числом, отримано: %s"
-	MsgBadTitleID     = "невалідний ідентифікатор тайтлу: %s"
-	MsgNothingFound   = "нічого не знайдено"
-	MsgResolving      = "Шукаю джерела, серія %d…"
-	MsgPickedSource   = "Обрано: %s (%s), хост %s"
-	MsgNoPlayableHost = "для серії є релізи, але жоден відеохост поки не підтримується"
+	MsgBadEpisode        = "номер серії має бути додатним числом, отримано: %s"
+	MsgBadTitleID        = "невалідний ідентифікатор тайтлу: %s"
+	MsgNothingFound      = "нічого не знайдено"
+	MsgResolving         = "%s: шукаю джерела…"
+	MsgPickedSource      = "Обрано: %s (%s), хост %s"
+	MsgNoPlayableHost    = "релізи є, але жоден відеохост поки не підтримується"
+	MsgSeriesUnsupported = "це серіал, а поки що підтримуються лише фільми"
 	// MsgNoStream — серії чи потоку немає зовсім; непідтримуваний хост —
 	// окремий випадок із власним текстом (MsgNoPlayableHost).
-	MsgNoStream           = "для серії не знайдено відео"
-	MsgReleaseUnavailable = "запитаного релізу для серії немає або він зараз недоступний"
+	MsgNoStream           = "відео не знайдено"
+	MsgReleaseUnavailable = "запитаного релізу немає або він зараз недоступний"
 	MsgQualityMissing     = "запитаної якості в релізі немає"
 	MsgLayoutConflict     = "Тайтл лежить на диску в кількох теках або розкладках, чи триває перенесення тек — нічого не змінено"
 	// MsgEpisodeReleaseUnplayable — реліз у текстовому виводі `episodes`, для
@@ -66,7 +69,7 @@ const (
 	MsgProviderFailed           = "джерело недоступне: %v"
 	MsgTryingNext               = "Джерело недоступне, пробую інше…"
 	MsgResume                   = "Продовжую з %02d:%02d"
-	MsgEpisodeDone              = "Серію %d завершено"
+	MsgEpisodeDone              = "%s: переглянуто"
 	MsgProgressSaved            = "Прогрес збережено: %02d:%02d"
 	MsgStudioPinned             = "Студію закріплено за тайтлом: %s"
 	MsgNeedTTY                  = "TUI потребує термінала; headless-команди: search/info/episodes/catalog/resolve/play/continue/download/upgrade/downloads/remove/trash/stats/doctor/export/import/version"
@@ -88,7 +91,6 @@ const (
 	MsgInfoRating          = "Рейтинг: %g (%d)"
 	MsgInfoNext            = "Далі: %s\t%s"
 	MsgInfoPoster          = "Постер: %s"
-	MsgInfoUnsupported     = "джерело %s не надає відомостей про тайтл: %w"
 
 	// doctor
 	MsgDoctorPlayerOK      = "%s: знайдено"
@@ -104,7 +106,7 @@ const (
 	TuiTaglineShort = "Аніме українською"
 	TuiSearchTitle  = "Пошук"
 	TuiPickerTitle  = "Що вмикати для цього тайтла?"
-	TuiContinuePfx  = "%s · серія %d"
+	tuiContinuePfx  = "%s · серія %d"
 	// TuiNextSeason — рядок у завершеному тайтлі: що дивитися після нього.
 	TuiNextSeason = "Далі: %s"
 	TuiSearchItem = "Пошук нового"
@@ -114,6 +116,7 @@ const (
 	TuiRouletteEmpty = "Немає з чого обирати — додай щось у плани"
 	TuiSearchPrompt  = "назва українською… "
 	TuiEpisodeNo     = "Серія %d"
+	TuiFilm          = "Фільм"
 	TuiEpDone        = "переглянуто"
 	TuiEpAt          = "зупинився на %02d:%02d"
 	TuiStateWatching = "переглядаєш"
@@ -124,10 +127,12 @@ const (
 	TuiStatePlannedWith = "у планах · %s"
 	TuiResolving        = "Шукаю потік…"
 	TuiSearching        = "Шукаю…"
-	TuiBookmarkAdded    = "додано в закладки"
-	TuiBookmarkRemoved  = "прибрано із закладок"
-	TuiEpMarked         = "серія %d — переглянуто"
-	TuiEpUnmarked       = "серія %d — позначку знято"
+	// TuiSearchPartial — аніме або фільми не відповіли: решту все одно показуємо.
+	TuiSearchPartial   = "Одне з джерел не відповіло — список може бути неповним"
+	TuiBookmarkAdded   = "додано в закладки"
+	TuiBookmarkRemoved = "прибрано із закладок"
+	TuiEpMarked        = "%s — переглянуто"
+	TuiEpUnmarked      = "%s — позначку знято"
 	// TuiStudioPinned — закріплений реліз у заголовку серій: пара може бути й
 	// субтитрами, тому слово нейтральне.
 	TuiStudioPinned = "реліз: %s"

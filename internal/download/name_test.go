@@ -84,6 +84,16 @@ func TestFilenameExamples(t *testing.T) {
 			Parts{Title: "   ", Episode: 1, Ext: ".ts"},
 			"untitled - 01.ts",
 		},
+		{
+			// Фільм: ні номера серії, ні «Мікс» — сайт озвучення не називає.
+			Parts{Title: "Сам удома (1990)", Episode: 1, Kind: provider.KindMulti, Height: 1080, Ext: ".ts", Film: true},
+			"Сам удома (1990) [1080p].ts",
+		},
+		{
+			// А відоме озвучення фільму лишається в імені.
+			Parts{Title: "Акіра (1988)", Episode: 1, Kind: provider.KindDub, Studio: "FanVoxUA", Height: 720, Ext: ".ts", Film: true},
+			"Акіра (1988) - FanVoxUA [Дуб, 720p].ts",
+		},
 	}
 	for _, tc := range tests {
 		if got := Filename(tc.p); got != tc.want {

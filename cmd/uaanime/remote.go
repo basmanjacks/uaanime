@@ -85,7 +85,7 @@ func publishPlaylist(ctx context.Context, eng *playback.Engine, ref provider.Tit
 	episodesCtx, cancel := context.WithTimeout(ctx, playlistTimeout)
 	episodes, _, err := eng.EpisodesCached(episodesCtx, ref)
 	cancel()
-	if err != nil || len(episodes) == 0 {
+	if err != nil || len(episodes) == 0 || eng.IsFilm(ref) {
 		eng.Live.ClearPlaylist()
 		return
 	}

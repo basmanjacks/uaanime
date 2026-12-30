@@ -15,6 +15,10 @@ import (
 // службовий стан, тому вони лежать там, де людина шукає відео, а не в ~/.config.
 const downloadDirName = "uaanime"
 
+// filmsDirName — типова папка фільмів поруч із папкою аніме: фільми дивляться й
+// шукають окремо, а медіасервер тримає їх окремою бібліотекою.
+const filmsDirName = "Фільми"
+
 // writeProbeName — префікс тимчасового файла-проби. Крапка на початку ховає
 // його від Finder, а CreateTemp додає унікальний суфікс, щоб дві одночасні
 // проби не боролися за один шлях.
@@ -23,34 +27,43 @@ const writeProbeName = ".uaanime-write-test"
 // DefaultDownloadDir — типова папка завантажень: там, де відео шукає сама
 // система. macOS має канонічну ~/Movies; на решті — XDG_VIDEOS_DIR, якщо
 // оточення його дало (user-dirs.dirs), інакше ~/Videos.
-func DefaultDownloadDir() string {
+func DefaultDownloadDir() string { return defaultMediaDir(downloadDirName) }
+
+// DefaultFilmsDir — типова папка завантажених фільмів, там само.
+func DefaultFilmsDir() string { return defaultMediaDir(filmsDirName) }
+
+func defaultMediaDir(name string) string {
 	if runtime.GOOS != "darwin" {
 		// Відносне значення XDG нічого не визначає (специфікація вимагає
 		// абсолютний шлях), тому таке просто ігноруємо і йдемо до ~/Videos.
 		if v := os.Getenv("XDG_VIDEOS_DIR"); filepath.IsAbs(v) {
-			return filepath.Join(filepath.Clean(v), downloadDirName)
+			return filepath.Join(filepath.Clean(v), name)
 		}
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) {
-		return fallbackDownloadDir()
+		return fallbackMediaDir(name)
 	}
 	if runtime.GOOS == "darwin" {
-		return filepath.Join(home, "Movies", downloadDirName)
+		return filepath.Join(home, "Movies", name)
 	}
-	return filepath.Join(home, "Videos", downloadDirName)
+	return filepath.Join(home, "Videos", name)
 }
 
-// fallbackDownloadDir — коли домашнього каталогу немає (порожній HOME у
+// fallbackMediaDir — коли домашнього каталогу немає (порожній HOME у
 // сервісному оточенні чи в контейнері). Повертати відносний шлях не можна:
 // гігабайти сипалися б у випадковий CWD, а те саме налаштування вело б у різні
-// місця. Каталог даних застосунку вже абсолютний і вже наш, тому downloads
-// живуть у ньому; якщо й він недоступний — TempDir, який абсолютний завжди.
-func fallbackDownloadDir() string {
+// місця. Каталог даних застосунку вже абсолютний і вже наш, тому завантажене
+// живе в ньому; якщо й він недоступний — TempDir, який абсолютний завжди.
+func fallbackMediaDir(name string) string {
+	root := filepath.Join(os.TempDir(), downloadDirName)
 	if dir, err := DataDir(); err == nil && filepath.IsAbs(dir) {
-		return filepath.Join(dir, "downloads")
+		root = dir
 	}
-	return filepath.Join(os.TempDir(), downloadDirName, "downloads")
+	if name == downloadDirName {
+		name = "downloads"
+	}
+	return filepath.Join(root, name)
 }
 
 // ExpandHome розкриває початкову тильду: у полі шляху люди пишуть ~/Movies.

@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -34,6 +35,7 @@ import (
 	"github.com/basmanjacks/uaanime/internal/player"
 	"github.com/basmanjacks/uaanime/internal/provider"
 	"github.com/basmanjacks/uaanime/internal/provider/anitube"
+	"github.com/basmanjacks/uaanime/internal/provider/kinovezha"
 	"github.com/basmanjacks/uaanime/internal/store"
 	"github.com/basmanjacks/uaanime/internal/ui"
 )
@@ -128,7 +130,7 @@ func writeError(jsonOut bool, body jsonErrorBody) {
 }
 
 type app struct {
-	provider   provider.Provider
+	provider   provider.Set
 	extractors []extractor.Extractor
 	store      *store.Store
 	lib        *library.Library
@@ -171,6 +173,7 @@ func defaultTransport() http.RoundTripper {
 func fixtureTransport() httpx.MultiTransport {
 	return httpx.MultiTransport{
 		anitube.FixtureTransport("internal/provider/anitube/testdata"),
+		kinovezha.FixtureTransport("internal/provider/kinovezha/testdata"),
 		ashdi.FixtureTransport("internal/extractor/ashdi/testdata"),
 		tortuga.FixtureTransport("internal/extractor/tortuga/testdata"),
 		moonanime.FixtureTransport("internal/extractor/moonanime/testdata"),
@@ -233,7 +236,7 @@ func newAppWith(rt http.RoundTripper, readOnly bool) (*app, error) {
 		}
 	}
 	a := &app{
-		provider:   anitube.New(client),
+		provider:   provider.Set{Anime: anitube.New(client), Films: kinovezha.New(client)},
 		extractors: []extractor.Extractor{ashdi.New(client), tortuga.New(client), moonanime.New(client)},
 		store:      st,
 		lib:        lib,
@@ -255,6 +258,8 @@ type options struct {
 	quality int
 	// dir — папка призначення для download; порожнє = з налаштувань.
 	dir string
+	// films — search, downloads і trash: про фільми, а не про аніме.
+	films bool
 	// fresh — episodes і catalog в обхід кешу метаданих.
 	fresh bool
 	// dub — catalog: лише тайтли з озвученням.
@@ -315,7 +320,7 @@ var commands = map[string]command{
 		return a.cmdImport(args[1])
 	}},
 	"search": {readOnly: true, minArgs: 2, run: func(a *app, ctx context.Context, args []string, opt options) int {
-		return a.cmdSearch(ctx, strings.Join(args[1:], " "), opt.json)
+		return a.cmdSearch(ctx, strings.Join(args[1:], " "), opt)
 	}},
 	"info": {readOnly: true, minArgs: 2, maxArgs: 2, run: func(a *app, ctx context.Context, args []string, _ options) int {
 		return a.cmdInfo(ctx, args[1])
@@ -383,7 +388,7 @@ var commands = map[string]command{
 		run: func(a *app, _ context.Context, args []string, opt options) int {
 			return a.cmdRemove(args[1], args[2], opt)
 		}},
-	"trash": {readOnly: true, minArgs: 2, maxArgs: 3, flags: []string{"--dir", "--dry-run", "--expired", "--replaced-limit"},
+	"trash": {readOnly: true, minArgs: 2, maxArgs: 3, flags: []string{"--films", "--dir", "--dry-run", "--expired", "--replaced-limit"},
 		run: func(a *app, _ context.Context, args []string, opt options) int {
 			return a.cmdTrash(args[1:], opt)
 		}},
@@ -439,6 +444,8 @@ func run(args []string) (code int) {
 			opt.progress = true
 		case a == "--replace":
 			opt.replace = true
+		case a == "--films":
+			opt.films = true
 		case a == "--expired":
 			opt.expired = true
 		case isFlag(a, "--replaced-limit"):
@@ -523,6 +530,10 @@ func run(args []string) (code int) {
 	}
 
 	cmd, ok := commands[positional[0]]
+	// Серія у фільму одна, тож її номер можна не писати.
+	if cmd.minArgs == 3 && len(positional) == 2 && isFilmID(positional[1]) {
+		positional = append(positional, "1")
+	}
 	if !ok || len(positional) < cmd.minArgs || (cmd.maxArgs > 0 && len(positional) > cmd.maxArgs) {
 		return usageError(opt.json)
 	}
@@ -559,7 +570,7 @@ func usageError(jsonOut bool) int {
 var version = ""
 
 // features — кожен етап дописує в кінець назви доданих можливостей.
-var features = []string{"dry_run_range", "layout_plex", "error_reason", "info", "layout_auto", "download_range", "progress", "next_season", "continue", "catalog", "stats", "trash", "remove", "replace", "upgrade"}
+var features = []string{"dry_run_range", "layout_plex", "error_reason", "info", "layout_auto", "download_range", "progress", "next_season", "continue", "catalog", "stats", "trash", "remove", "replace", "upgrade", "films"}
 
 func buildVersion() string {
 	if version != "" {
@@ -699,6 +710,7 @@ type doctorReport struct {
 	Players   []doctorPlayer       `json:"players"`
 	DataDir   string               `json:"data_dir"`
 	Download  doctorDownload       `json:"download"`
+	Films     doctorDownload       `json:"films"`
 	Providers []doctorProviderInfo `json:"providers"`
 	Remote    doctorRemote         `json:"remote"`
 }
@@ -713,16 +725,17 @@ type doctorDownload struct {
 	Message   string `json:"message,omitempty"`
 }
 
-func downloadDoctor(dir string) doctorDownload {
+// downloadDoctor: label — чия це папка («завантаження» або «фільми»).
+func downloadDoctor(label, dir string) doctorDownload {
 	d := doctorDownload{Dir: dir}
 	d.Exists, d.Writable, d.FreeBytes = store.ProbeDownloadDir(dir)
 	switch {
 	case !d.Exists:
-		d.Message = fmt.Sprintf(i18n.MsgDownloadDirNew, dir)
+		d.Message = fmt.Sprintf(i18n.MsgDownloadDirNew, label, dir)
 	case !d.Writable:
-		d.Message = fmt.Sprintf(i18n.MsgDownloadDirNoWrite, dir)
+		d.Message = fmt.Sprintf(i18n.MsgDownloadDirNoWrite, label, dir)
 	default:
-		d.Message = fmt.Sprintf(i18n.MsgDownloadDirLine, dir, i18n.Bytes(d.FreeBytes))
+		d.Message = fmt.Sprintf(i18n.MsgDownloadDirLine, label, dir, i18n.Bytes(d.FreeBytes))
 	}
 	return d
 }
@@ -741,6 +754,35 @@ type doctorProviderInfo struct {
 	Message string     `json:"message,omitempty"`
 }
 
+// doctorProviders питає обидва сайти одночасно: один мертвий не затримує другого.
+func (a *app) doctorProviders(ctx context.Context) []doctorProviderInfo {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	sources := []provider.Provider{a.provider.Anime, a.provider.Films}
+	checks := make([]error, len(sources))
+	var wg sync.WaitGroup
+	for i, p := range sources {
+		wg.Go(func() { _, checks[i] = p.Search(ctx, "сезон", 1) })
+	}
+	wg.Wait()
+
+	health := a.store.LoadHealth()
+	out := make([]doctorProviderInfo, len(sources))
+	for i, p := range sources {
+		out[i] = doctorProviderInfo{ID: p.ID(), Name: p.Name(), Alive: checks[i] == nil}
+		if checks[i] == nil {
+			health.Providers[p.ID()] = time.Now()
+			_ = a.store.SaveHealth(health)
+		} else {
+			out[i].Message = i18n.ErrorTextWithDebug(checks[i], a.debug)
+		}
+		if t, ok := health.Providers[p.ID()]; ok {
+			out[i].LastOK = &t
+		}
+	}
+	return out
+}
+
 func (a *app) cmdDoctor(ctx context.Context, jsonOut bool) int {
 	rep := doctorReport{}
 	for _, id := range []string{"vlc", "mpv"} {
@@ -751,26 +793,11 @@ func (a *app) cmdDoctor(ctx context.Context, jsonOut bool) int {
 		})
 	}
 	rep.DataDir, _ = store.DataDir()
-	rep.Download = downloadDoctor(a.cfg.DownloadDir)
+	rep.Download = downloadDoctor(i18n.MsgDirAnime, a.cfg.DownloadDir)
+	rep.Films = downloadDoctor(i18n.MsgDirFilms, a.cfg.FilmsDir)
 	rep.Remote = a.doctorRemoteReport()
 
-	health := a.store.LoadHealth()
-	info := doctorProviderInfo{ID: a.provider.ID(), Name: a.provider.Name()}
-	checkCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	if _, err := a.provider.Search(checkCtx, "сезон", 1); err != nil {
-		info.Message = i18n.ErrorTextWithDebug(err, a.debug)
-	} else {
-		info.Alive = true
-		now := time.Now()
-		health.Providers[a.provider.ID()] = now
-		_ = a.store.SaveHealth(health)
-	}
-	if t, ok := health.Providers[a.provider.ID()]; ok {
-		t := t
-		info.LastOK = &t
-	}
-	rep.Providers = append(rep.Providers, info)
+	rep.Providers = a.doctorProviders(ctx)
 
 	if jsonOut {
 		return printJSON(rep)
@@ -789,6 +816,7 @@ func (a *app) cmdDoctor(ctx context.Context, jsonOut bool) int {
 	}
 	outf(i18n.MsgDoctorDataDir+"\n", rep.DataDir)
 	outln(rep.Download.Message)
+	outln(rep.Films.Message)
 	printDoctorRemote(rep.Remote)
 	for _, p := range rep.Providers {
 		if p.Alive {
@@ -844,11 +872,18 @@ func parseEpisodeRange(s string, jsonOut bool) (int, int, bool) {
 	return first, last, true
 }
 
-// title-id: "<slug>" або "anitube:<slug>". Слаг приходить з командного рядка,
-// тому провайдер його валідує; невалідний аргумент — помилка вжитку (код 2).
+// isFilmID — title-id фільму: «kinovezha:<слаг>».
+func isFilmID(id string) bool { return strings.HasPrefix(id, kinovezha.ID+":") }
+
+// title-id: "<slug>" або "anitube:<slug>" — аніме, "kinovezha:<slug>" — фільм.
+// Слаг приходить з командного рядка, тому провайдер його валідує; невалідний
+// аргумент — помилка вжитку (код 2).
 func (a *app) refFromID(id string) (provider.TitleRef, bool) {
-	slug := strings.TrimPrefix(id, a.provider.ID()+":")
-	ref, err := anitube.RefFromSlug(slug)
+	parse, prefix := anitube.RefFromSlug, a.provider.Anime.ID()+":"
+	if isFilmID(id) {
+		parse, prefix = kinovezha.RefFromSlug, kinovezha.ID+":"
+	}
+	ref, err := parse(strings.TrimPrefix(id, prefix))
 	if err != nil {
 		fail(a.json, i18n.CodeUsage, fmt.Sprintf(i18n.MsgBadTitleID, id))
 		return provider.TitleRef{}, false
@@ -861,7 +896,7 @@ func titleID(r provider.TitleRef) string { return r.Provider + ":" + r.Slug }
 // namedRef дописує в ref назву тайтлу. Слаг із командного рядка її не несе, а
 // назва тече далі на диск (папка, ім'я файла, sidecar, marker) і в бібліотеку —
 // без неї headless-запуск лишав би скрізь слаг. Спершу бібліотека (без мережі),
-// потім провайдер, якщо він уміє називати. Помилка іменування не фатальна:
+// потім сайт. Помилка іменування не фатальна:
 // краще папка зі слагом, ніж перерване завантаження чи перегляд.
 // sync: читає Lib.
 func (a *app) namedRef(ctx context.Context, ref provider.TitleRef) provider.TitleRef {
@@ -872,23 +907,25 @@ func (a *app) namedRef(ctx context.Context, ref provider.TitleRef) provider.Titl
 		ref.Name = t.Name
 		return ref
 	}
-	namer, ok := a.provider.(provider.Namer)
-	if !ok {
-		return ref
-	}
-	if name, err := namer.TitleName(ctx, ref); err == nil {
+	if name, err := a.provider.TitleName(ctx, ref); err == nil {
 		ref.Name = name
 	}
 	return ref
 }
 
-func (a *app) cmdSearch(ctx context.Context, q string, jsonOut bool) int {
-	page, err := a.provider.Search(ctx, q, 1)
+// cmdSearch шукає в одному джерелі: аніме, а з --films — фільми. Спільний список,
+// як у TUI, зламав би скрипти, що чекають від search лише аніме.
+func (a *app) cmdSearch(ctx context.Context, q string, opt options) int {
+	source := a.provider.Anime
+	if opt.films {
+		source = a.provider.Films
+	}
+	page, err := source.Search(ctx, q, 1)
 	if err != nil {
 		a.printCommandError(err)
 		return 1
 	}
-	if jsonOut {
+	if opt.json {
 		// Порожня видача — це [], а не null: скрипти чекають на список.
 		return printJSON(append([]provider.TitleCard{}, page.Titles...))
 	}
@@ -995,6 +1032,7 @@ func (a *app) engineWithoutPlayer() *playback.Engine {
 		// Папка завантажень потрібна кожному рушію, а не лише TUI: headless
 		// play мусить знаходити збережену серію так само, як Enter у списку.
 		DownloadDir: a.cfg.DownloadDir,
+		FilmsDir:    a.cfg.FilmsDir,
 		Prefs: library.Prefs{
 			FavoriteStudio: a.cfg.FavoriteStudio,
 			PreferKind:     provider.Kind(a.cfg.PreferKind),
@@ -1033,7 +1071,8 @@ func (a *app) cmdPlay(_ context.Context, id string, ep int, dryRun bool) int {
 	defer eng.Live.EndChain()
 
 	for {
-		outf(i18n.MsgResolving+"\n", ep)
+		label := i18n.EpisodeLabel(eng.IsFilm(ref), ep)
+		outf(i18n.MsgResolving+"\n", label)
 		resolveCtx, cancel := context.WithTimeout(sigCtx, 60*time.Second)
 		res, err := eng.Resolve(resolveCtx, ref, ep, func(playback.Event) { outln(i18n.MsgTryingNext) })
 		cancel()
@@ -1085,7 +1124,7 @@ func (a *app) cmdPlay(_ context.Context, id string, ep int, dryRun bool) int {
 			outf(i18n.MsgStudioPinned+"\n", result.PinnedStudio)
 		}
 		if result.Completed {
-			outf(i18n.MsgEpisodeDone+"\n", ep)
+			outf(i18n.MsgEpisodeDone+"\n", label)
 		} else if result.PositionSec > 0 {
 			outf(i18n.MsgProgressSaved+"\n", int(result.PositionSec)/60, int(result.PositionSec)%60)
 		}

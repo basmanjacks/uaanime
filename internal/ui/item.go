@@ -142,6 +142,7 @@ type (
 	payloadSavedFile struct {
 		ref  provider.TitleRef
 		ep   int
+		dir  string // коренева папка, у якій знайдено файл
 		path string
 	}
 	// екран налаштувань: рядок домівки, рядок налаштування, рядок значення

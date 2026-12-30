@@ -181,3 +181,12 @@ test('episode fetch failure marks offline but late failures cannot undo a newer 
   assert.equal(p.get('title').textContent,'Current');
  }
 });
+
+test('a film has no episode number', () => {
+  const p = page();
+  p.get('l-episode').textContent = 'Серія %d';
+  p.run('render({playing:true,title:"Сам удома",episode:0,studio:"FanVoxUA"})');
+  assert.equal(p.get('ep').textContent, 'FanVoxUA');
+  p.run('render({playing:true,title:"Фрірен",episode:3,studio:"FanVoxUA"})');
+  assert.equal(p.get('ep').textContent, 'Серія 3 · FanVoxUA');
+});

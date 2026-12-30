@@ -19,6 +19,9 @@ type bookmarkRequest struct {
 }
 
 func refKey(ref provider.TitleRef) string { return ref.Provider + "/" + ref.Slug }
+
+// visibleRefs — тайтли бібліотеки, у яких можуть з'явитися нові серії; фільми сюди
+// не входять.
 func (m *Model) visibleRefs() []provider.TitleRef {
 	var refs []provider.TitleRef
 	seen := map[string]bool{}
@@ -34,7 +37,7 @@ func (m *Model) visibleRefs() []provider.TitleRef {
 			continue
 		}
 		ref := title.Sources[0]
-		if ref.Provider == "" || ref.Slug == "" || seen[refKey(ref)] {
+		if ref.Provider == "" || ref.Slug == "" || m.isFilm(ref) || seen[refKey(ref)] {
 			continue
 		}
 		seen[refKey(ref)] = true

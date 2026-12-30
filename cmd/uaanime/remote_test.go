@@ -170,7 +170,7 @@ func TestJourneyRemoteNextStartsNextEpisode(t *testing.T) {
 		t.Fatalf("POST next = %d %+v, want 200 і Playing=false", r.code, r.st)
 	}
 	mustContain(t, "stdout", out, strings.SplitN(i18n.MsgRemoteURL, "%", 2)[0])
-	mustContain(t, "stdout", out, fmt.Sprintf(i18n.MsgResolving, 2))
+	mustContain(t, "stdout", out, fmt.Sprintf(i18n.MsgResolving, i18n.EpisodeLabel(false, 2)))
 
 	starts := fp.Starts()
 	if len(starts) != 2 || !strings.HasSuffix(starts[1].MediaTitle, " · 2") {
@@ -598,7 +598,7 @@ func TestJourneyStopAfterEndsHeadlessChain(t *testing.T) {
 	if n := len(fp.Starts()); n != 1 {
 		t.Fatalf("запусків плеєра = %d, want 1 (ланцюжок мав зупинитися)", n)
 	}
-	if strings.Contains(out, fmt.Sprintf(i18n.MsgResolving, 2)) {
+	if strings.Contains(out, fmt.Sprintf(i18n.MsgResolving, i18n.EpisodeLabel(false, 2))) {
 		t.Fatalf("цикл пішов за наступною серією:\n%s", out)
 	}
 }
@@ -675,7 +675,7 @@ func TestJourneyRemotePlaylistSwitchesHeadlessEpisode(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("пульт: %v", err)
 	}
-	mustContain(t, "stdout", out, fmt.Sprintf(i18n.MsgResolving, 3))
+	mustContain(t, "stdout", out, fmt.Sprintf(i18n.MsgResolving, i18n.EpisodeLabel(false, 3)))
 	starts := fp.Starts()
 	if len(starts) != 2 || !strings.HasSuffix(starts[1].MediaTitle, " · 3") {
 		t.Fatalf("запуски плеєра = %+v, want другу серію 3", starts)

@@ -49,7 +49,7 @@ func (a *app) cmdUpgrade(args []string, opt options) int {
 	if !ok {
 		return 2
 	}
-	dir, ok := downloadTargetDir(opt.dir, a.cfg.DownloadDir)
+	dir, ok := a.targetDir(opt, a.provider.IsFilm(ref))
 	if !ok {
 		return usageError(a.json)
 	}
@@ -140,7 +140,7 @@ func (a *app) cmdUpgrade(args []string, opt options) int {
 		if a.json {
 			printJSONLine(rangeFailure{ID: titleID(ref), Episode: ep, Error: body})
 		} else {
-			errf(i18n.MsgUpgradeSkipped+"\n", ep, body.Message)
+			errf(i18n.MsgUpgradeSkipped+"\n", i18n.EpisodeLabel(a.provider.IsFilm(ref), ep), body.Message)
 		}
 		if nothingToReplace(err) && !cancelled {
 			continue
@@ -183,7 +183,7 @@ func (a *app) previewUpgrade(s *downloadSession, ep int, req episodeRequest, sin
 	case a.json:
 		printJSONLine(out)
 	default:
-		outf(i18n.MsgWouldSave+"\n", ep, i18n.StudioName(out.Studio), i18n.KindLabel(out.Kind), i18n.QualityLabel(height))
+		outf(i18n.MsgWouldSave+"\n", i18n.EpisodeLabel(s.film, ep), i18n.StudioName(out.Studio), i18n.KindLabel(out.Kind), i18n.QualityLabel(height))
 		for _, path := range old {
 			outf(i18n.MsgWouldReplace+"\n", path)
 		}

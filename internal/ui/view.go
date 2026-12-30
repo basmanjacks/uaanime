@@ -39,7 +39,7 @@ func (m Model) View() tea.View {
 	case screenStudio:
 		title = i18n.TuiPickerTitle
 		if m.studioAction == studioDownload {
-			title = fmt.Sprintf(i18n.TuiDlReleaseTitle, m.pendingEp)
+			title = fmt.Sprintf(i18n.TuiDlReleaseTitle, m.episodeLabel(m.ref, m.pendingEp))
 		}
 	case screenBookmarks:
 		title = i18n.TuiBookmarksTitle
@@ -49,14 +49,12 @@ func (m Model) View() tea.View {
 		title = i18n.TuiStatsTitle
 	case screenSettings:
 		title = i18n.TuiSettingsTitle
-	case screenSettingValue:
+	case screenSettingValue, screenDownloadDir:
 		title = settingTitle(m.settingID)
 	case screenDownloadQuality:
 		title = m.dlTitle
 	case screenDownloads:
 		title = m.downloadsTitle()
-	case screenDownloadDir:
-		title = i18n.TuiSetDlFolderTitle
 	default:
 		title = i18n.TuiAppTitle
 	}
@@ -155,7 +153,10 @@ func (m Model) View() tea.View {
 	// Заголовок вікна ставимо лише під час перегляду: на решті екранів людина
 	// й так дивиться в термінал. Порожнє значення рендерер скидає сам.
 	if m.screen == screenPlaying {
-		v.WindowTitle = fmt.Sprintf(i18n.TuiWindowTitle, m.currentTitleName(), m.pendingEp)
+		v.WindowTitle = m.currentTitleName()
+		if !m.isFilm(m.ref) {
+			v.WindowTitle = fmt.Sprintf(i18n.TuiWindowTitle, v.WindowTitle, m.pendingEp)
+		}
 	}
 	if m.inputVisible() {
 		if c := m.input.Cursor(); c != nil {
@@ -196,6 +197,9 @@ func (m Model) subtitle() string {
 	}
 	// Рядок є завжди, навіть поки серії вантажаться: інакше список стрибав би
 	// на рядок, щойно вони прийдуть.
+	if m.isFilm(m.ref) {
+		return i18n.TuiFilm // один варіант перегляду — обирати реліз нема з чого
+	}
 	r := m.epRelease
 	var parts []string
 	switch {
@@ -274,18 +278,22 @@ func (m Model) liveLine() string {
 	if m.live.DurationSec > 0 {
 		full += " / " + clock(m.live.DurationSec)
 	}
-	parts := build(fmt.Sprintf(i18n.TuiEpisodeNo, m.pendingEp), release, full)
+	label := m.episodeLabel(m.ref, m.pendingEp)
+	parts := build(label, release, full)
 	if !fits(parts) && m.live.DurationSec > 0 {
-		parts = build(fmt.Sprintf(i18n.TuiEpisodeNo, m.pendingEp), release, clock(pos))
+		parts = build(label, release, clock(pos))
 	}
 	if !fits(parts) && release != "" {
-		parts = build(fmt.Sprintf(i18n.TuiEpisodeNo, m.pendingEp), "", clock(pos))
+		parts = build(label, "", clock(pos))
 	}
 	if !fits(parts) {
 		if m.live.SessionLimited {
 			tail[len(tail)-1] = fmt.Sprintf(i18n.TuiBudgetShort, m.live.SessionRemaining)
 		}
-		parts = build(fmt.Sprintf(i18n.TuiEpisodeShort, m.pendingEp), "", clock(pos))
+		if !m.isFilm(m.ref) {
+			label = fmt.Sprintf(i18n.TuiEpisodeShort, m.pendingEp)
+		}
+		parts = build(label, "", clock(pos))
 	}
 	extras := []string{}
 	if m.live.VolumePct >= 0 {

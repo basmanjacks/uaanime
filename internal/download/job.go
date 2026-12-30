@@ -99,6 +99,9 @@ type Job struct {
 	Release provider.Release
 	Height  int
 	Dir     string
+	// Film — фільм: завжди «<Назва>/<Назва> [1080p].ts», хоч яка Layout. Це
+	// водночас і розкладка, яку чекає бібліотека фільмів Plex.
+	Film bool
 	// Layout — розкладка папок; порожня — типова (так ставить TUI).
 	Layout  Layout
 	Meta    TitleMeta
@@ -269,8 +272,11 @@ func download(ctx context.Context, f *httpx.Fetcher, j Job, p *Progress, report 
 	defer func() { _ = lock.Close() }()
 
 	layout := j.Layout.norm()
+	if j.Film {
+		layout = LayoutDefault
+	}
 	switch {
-	case j.Replace != ReplaceNone && j.Layout == "":
+	case j.Replace != ReplaceNone && j.Layout == "" && !j.Film:
 		layout, err = replaceLayout(j.Dir, j.Ref, j.Episode)
 		if err != nil {
 			return err
@@ -298,6 +304,7 @@ func download(ctx context.Context, f *httpx.Fetcher, j Job, p *Progress, report 
 		Studio:  tgt.Studio,
 		Height:  q.Height,
 		Ext:     plan.Ext,
+		Film:    j.Film,
 	}
 	var folder string
 	if layout == LayoutPlex {

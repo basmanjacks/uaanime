@@ -101,7 +101,7 @@ func savedListing(dir string) []downloadsTitle {
 // ні каталогу даних, ні локів завантажень. Відсутня папка — порожній список,
 // а не помилка: людина ще нічого не завантажувала.
 func (a *app) cmdDownloads(opt options) int {
-	dir, ok := downloadTargetDir(opt.dir, a.cfg.DownloadDir)
+	dir, ok := a.targetDir(opt, opt.films)
 	if !ok {
 		return usageError(a.json)
 	}

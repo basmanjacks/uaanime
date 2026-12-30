@@ -2,12 +2,9 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
-	"github.com/basmanjacks/uaanime/internal/errs"
 	"github.com/basmanjacks/uaanime/internal/i18n"
-	"github.com/basmanjacks/uaanime/internal/provider"
 )
 
 const (
@@ -44,12 +41,7 @@ func (a *app) cmdInfo(ctx context.Context, id string) int {
 	if !ok {
 		return 2
 	}
-	informer, ok := a.provider.(provider.Informer)
-	if !ok {
-		a.printCommandError(fmt.Errorf(i18n.MsgInfoUnsupported, a.provider.Name(), errs.ErrProvider))
-		return 1
-	}
-	info, err := informer.Info(ctx, ref)
+	info, err := a.provider.Info(ctx, ref)
 	if err != nil {
 		a.printCommandError(err)
 		return 1

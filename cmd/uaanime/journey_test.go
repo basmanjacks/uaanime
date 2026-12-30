@@ -285,8 +285,8 @@ func TestJourneyAutoplayAfterEOF(t *testing.T) {
 
 	code, out, errOut := runCLI(t, "play", fixtureTitleID, "1")
 	mustExit(t, 0, code, out, errOut)
-	mustContain(t, "stdout", out, fmt.Sprintf(i18n.MsgEpisodeDone, 1))
-	mustContain(t, "stdout", out, fmt.Sprintf(i18n.MsgResolving, 2))
+	mustContain(t, "stdout", out, fmt.Sprintf(i18n.MsgEpisodeDone, i18n.EpisodeLabel(false, 1)))
+	mustContain(t, "stdout", out, fmt.Sprintf(i18n.MsgResolving, i18n.EpisodeLabel(false, 2)))
 	mustContain(t, "stdout", out, fmt.Sprintf(i18n.MsgProgressSaved, 0, 30))
 
 	starts := fp.Starts()
@@ -605,7 +605,7 @@ func TestJourneyAutoplaySurvivesProviderFailureBetweenEpisodes(t *testing.T) {
 	if starts := fp.Starts(); len(starts) != 2 {
 		t.Fatalf("плеєр запущено %d разів, want 2 (ланцюжок мав продовжитися з кешу)\n%s\n%s", len(starts), out, errOut)
 	}
-	mustContain(t, "stdout", out, fmt.Sprintf(i18n.MsgResolving, 2))
+	mustContain(t, "stdout", out, fmt.Sprintf(i18n.MsgResolving, i18n.EpisodeLabel(false, 2)))
 }
 
 // Headless play для тайтлу, якого ще немає в бібліотеці: тайтл заводиться з

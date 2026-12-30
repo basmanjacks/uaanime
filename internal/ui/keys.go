@@ -301,9 +301,9 @@ func (m Model) toggleWatched() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if watched {
-		m.setStatus(statusSuccess, fmt.Sprintf(i18n.TuiEpMarked, p.num))
+		m.setStatus(statusSuccess, fmt.Sprintf(i18n.TuiEpMarked, m.episodeLabel(m.ref, p.num)))
 	} else {
-		m.setStatus(statusSuccess, fmt.Sprintf(i18n.TuiEpUnmarked, p.num))
+		m.setStatus(statusSuccess, fmt.Sprintf(i18n.TuiEpUnmarked, m.episodeLabel(m.ref, p.num)))
 	}
 	// Пульт показує ті самі позначки, що й список: нова публікація — щоб
 	// телефон не лишився з попереднім станом серії.
@@ -454,9 +454,9 @@ func (m Model) openSelected() (tea.Model, tea.Cmd) {
 		return m.openDownloads()
 	case payloadQuality:
 		if p.saved || p.queued {
-			text := fmt.Sprintf(i18n.TuiDlAlready, m.pendingEp)
+			text := fmt.Sprintf(i18n.TuiDlAlready, m.episodeLabel(m.ref, m.pendingEp))
 			if p.queued {
-				text = fmt.Sprintf(i18n.TuiDlAlreadyQueued, m.pendingEp)
+				text = fmt.Sprintf(i18n.TuiDlAlreadyQueued, m.episodeLabel(m.ref, m.pendingEp))
 			}
 			m.setStatus(statusInfo, text)
 			return m, nil
@@ -469,8 +469,8 @@ func (m Model) openSelected() (tea.Model, tea.Cmd) {
 	case payloadSetting:
 		// Папка завантажень — не перемикач зі списку значень: її вводять
 		// текстом, тому Enter веде на власний екран.
-		if p.id == settingDownloadDir {
-			return m.showDownloadDir(), nil
+		if p.id.isDir() {
+			return m.showDownloadDir(p.id), nil
 		}
 		if len(m.settingValues(p.id)) < 2 {
 			return m, nil

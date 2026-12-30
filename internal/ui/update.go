@@ -312,7 +312,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case err != nil:
 			m.errText = m.errorText(err)
 		case result.Completed:
-			m.setStatus(statusSuccess, fmt.Sprintf(i18n.MsgEpisodeDone, m.pendingEp))
+			m.setStatus(statusSuccess, fmt.Sprintf(i18n.MsgEpisodeDone, m.episodeLabel(m.ref, m.pendingEp)))
 		case result.PositionSec > 0:
 			m.setStatus(statusSuccess, fmt.Sprintf(i18n.MsgProgressSaved,
 				int(result.PositionSec)/60, int(result.PositionSec)%60))
@@ -559,7 +559,7 @@ func (m *Model) updateRefreshTick() tea.Cmd {
 
 // afterPlayRefreshCmd — тиха перевірка списку поточного тайтлу після серії.
 func (m *Model) afterPlayRefreshCmd() tea.Cmd {
-	if m.eng == nil || m.eng.Provider == nil || m.eng.Store == nil || m.refreshBusy != 0 {
+	if m.eng == nil || m.eng.Provider == nil || m.eng.Store == nil || m.refreshBusy != 0 || m.isFilm(m.ref) {
 		return nil
 	}
 	m.refreshGen++
