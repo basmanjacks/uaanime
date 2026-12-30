@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,6 +63,31 @@ type Plan struct {
 	Ext  string
 	// Qualities — за спаданням висоти; невідома висота (0) завжди остання.
 	Qualities []Quality
+
+	// spares — плани решти хостів релізу: ними закінчує завантаження, коли цей
+	// хост замовкне посередині.
+	spares []*Plan
+}
+
+// variant — одна й та сама якість на одному з хостів.
+type variant struct {
+	kind Kind
+	q    Quality
+}
+
+// variants — q із цього плану, далі вона ж із запасних. Інше розширення не
+// підходить: ім'я файла вже зайнято.
+func (p *Plan) variants(q Quality) []variant {
+	out := []variant{{p.Kind, q}}
+	for _, spare := range p.spares {
+		same, ok := spare.Pick(q.Height)
+		if !ok || q.Height == 0 || spare.Ext != p.Ext ||
+			slices.ContainsFunc(out, func(v variant) bool { return v.q.URL == same.URL }) {
+			continue
+		}
+		out = append(out, variant{spare.Kind, same})
+	}
+	return out
 }
 
 // NewFetcher збирає Fetcher завантажувача. Єдина точка, де на httpx.Fetcher
@@ -135,13 +161,12 @@ func BuildBestPlan(ctx context.Context, f *httpx.Fetcher, groups [][]extractor.S
 		plans[i], planErrs[i] = BuildPlan(ctx, f, groups[i])
 	})
 	var best *Plan
-	for i, p := range plans {
-		if planErrs[i] != nil || p == nil || len(p.Qualities) == 0 {
-			continue
-		}
+	usable := slices.DeleteFunc(plans, func(p *Plan) bool { return p == nil || len(p.Qualities) == 0 })
+	for _, p := range usable {
 		if height > 0 {
 			if _, ok := p.Pick(height); ok {
-				return p, nil
+				best = p
+				break
 			}
 		}
 		if best == nil || p.Qualities[0].Height > best.Qualities[0].Height {
@@ -150,6 +175,11 @@ func BuildBestPlan(ctx context.Context, f *httpx.Fetcher, groups [][]extractor.S
 	}
 	if best == nil {
 		return nil, firstErr(planErrs)
+	}
+	for _, p := range usable {
+		if p != best {
+			best.spares = append(best.spares, p)
+		}
 	}
 	return best, nil
 }

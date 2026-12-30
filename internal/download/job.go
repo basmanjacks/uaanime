@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"math/rand/v2"
 	"net/http"
@@ -396,23 +397,63 @@ func download(ctx context.Context, f *httpx.Fetcher, j Job, p *Progress, report 
 	return nil
 }
 
-// fill переливає обрану якість у part і доводить її до диска. part закрито.
+// fill переливає обрану якість у part і доводить її до диска. part закрито. Коли
+// хост замовк, усе починається спочатку з наступного хоста того самого релізу:
+// сегменти різних хостів не змішуються, бо нарізані й закодовані по-різному.
 func fill(ctx context.Context, f *httpx.Fetcher, plan *Plan, q Quality, part *os.File, p *Progress, report func(Progress), watch *stallWatch) error {
+	var first error
+	for _, v := range plan.variants(q) {
+		if first != nil {
+			if err := rewind(part); err != nil {
+				return err
+			}
+			p.Bytes, p.SegmentsDone = 0, 0
+			p.Total, p.Exact, p.Segments = v.q.Bytes, v.q.Exact, v.q.Segments
+		}
+		err := pour(ctx, f, v, part, p, report, watch)
+		if err == nil {
+			return finish(part)
+		}
+		if first == nil {
+			first = err
+		}
+		if ctx.Err() != nil || onDisk(err) {
+			return err
+		}
+	}
+	return first
+}
+
+// pour переливає один варіант у part.
+func pour(ctx context.Context, f *httpx.Fetcher, v variant, part *os.File, p *Progress, report func(Progress), watch *stallWatch) error {
 	t := &transfer{f: f, part: part, bw: bufio.NewWriterSize(part, writeBuffer), p: p, report: report, watch: watch}
 	t.lastAt = time.Now()
 	var err error
-	if plan.Kind == KindHLS {
-		err = t.hls(ctx, q)
+	if v.kind == KindHLS {
+		err = t.hls(ctx, v.q)
 	} else {
-		err = t.file(ctx, q)
+		err = t.file(ctx, v.q)
 	}
 	if err != nil {
 		return err
 	}
-
 	if err := t.bw.Flush(); err != nil {
 		return diskError(part.Name(), err)
 	}
+	return nil
+}
+
+func rewind(part *os.File) error {
+	if err := part.Truncate(0); err != nil {
+		return diskError(part.Name(), err)
+	}
+	if _, err := part.Seek(0, io.SeekStart); err != nil {
+		return diskError(part.Name(), err)
+	}
+	return nil
+}
+
+func finish(part *os.File) error {
 	// Sync до перейменування: інакше після падіння живлення на місці серії
 	// лежав би файл потрібного розміру з нулями всередині.
 	if err := part.Sync(); err != nil {
@@ -422,6 +463,12 @@ func fill(ctx context.Context, f *httpx.Fetcher, plan *Plan, q Quality, part *os
 		return diskError(part.Name(), err)
 	}
 	return nil
+}
+
+// onDisk — відмова диска, а не хоста: інший хост тут не допоможе.
+func onDisk(err error) bool {
+	var path *fs.PathError
+	return errors.As(err, &path) || errors.Is(err, errs.ErrDiskFull) || errors.Is(err, errs.ErrNoWriteAccess)
 }
 
 // reserve займає шлях під ref-локом. Відмінний або невідомий паспорт
@@ -839,11 +886,8 @@ func (t *transfer) fileAttempt(ctx context.Context, q Quality, written, total *i
 // restart скидає .part у нуль: і буфер, і довжину, і позицію, і прогрес.
 func (t *transfer) restart(written *int64) error {
 	t.bw.Reset(t.part)
-	if err := t.part.Truncate(0); err != nil {
-		return diskError(t.part.Name(), err)
-	}
-	if _, err := t.part.Seek(0, io.SeekStart); err != nil {
-		return diskError(t.part.Name(), err)
+	if err := rewind(t.part); err != nil {
+		return err
 	}
 	*written, t.p.Bytes = 0, 0
 	return nil
