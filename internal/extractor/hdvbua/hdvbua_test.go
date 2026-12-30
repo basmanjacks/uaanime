@@ -1,0 +1,68 @@
+package hdvbua
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/basmanjacks/uaanime/internal/errs"
+	"github.com/basmanjacks/uaanime/internal/extractor"
+	"github.com/basmanjacks/uaanime/internal/extractortest"
+	"github.com/basmanjacks/uaanime/internal/httpx"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestContract(t *testing.T) {
+	extractortest.Run(t,
+		func(c *http.Client) extractor.Extractor { return New(c) },
+		extractortest.Case{
+			Host:        host,
+			Embed:       "https://hdvbua.pro/embed/1693",
+			FixtureDir:  "testdata",
+			WantStreams: 1,
+			WantHeader: map[string]string{
+				"Referer":    "https://hdvbua.pro/",
+				"User-Agent": httpx.UserAgent,
+			},
+			ExtraFixtureCheck: func(t *testing.T, streams []extractor.Stream) {
+				// master-плейлист: варіанти 1080/720/480 обирає плеєр
+				if !strings.Contains(streams[0].URL, ".m3u8") {
+					t.Errorf("очікував m3u8, отримав %q", streams[0].URL)
+				}
+				if streams[0].Quality != 0 {
+					t.Errorf("Quality = %d, want 0 (master)", streams[0].Quality)
+				}
+			},
+		})
+}
+
+func TestExtractRejectsSuspiciousURL(t *testing.T) {
+	for _, streamURL := range []string{
+		"http://127.0.0.1/x.m3u8",
+		"https://localhost/x.m3u8",
+		"http://cdn.example/x.m3u8",
+	} {
+		t.Run(streamURL, func(t *testing.T) {
+			page := `<script>new Playerjs({id:"p", file: "` + streamURL + `"})</script>`
+			client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader(page)),
+					Header:     http.Header{},
+				}, nil
+			})}
+
+			_, err := New(client).Extract(t.Context(), "https://hdvbua.pro/vod/1", "https://eneyida.tv/1-x.html")
+			if !errors.Is(err, errs.ErrProvider) || !strings.Contains(err.Error(), "підозрілий URL") {
+				t.Fatalf("Extract error = %v, want ErrProvider про підозрілий URL", err)
+			}
+		})
+	}
+}

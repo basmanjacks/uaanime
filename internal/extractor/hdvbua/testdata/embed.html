@@ -1,0 +1,114 @@
+<!-- nc --><!DOCTYPE html>
+<html lang="uk">
+<head>
+<link href="/player/playerjs.55.ad.t.js?v=1" rel="preload" as="script">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<link rel="preconnect" href="https://hdvbua.pro/">
+<link rel="preconnect" href="https://s10.hdvbua.pro/">
+<link rel="preconnect" href="https://s11.hdvbua.pro/">
+<link rel="preconnect" href="https://stat.hdvbua.pro/">
+<link rel="dns-prefetch" href="https://hdvbua.pro/">
+<link rel="dns-prefetch" href="https://s10.hdvbua.pro/">
+<link rel="dns-prefetch" href="https://s11.hdvbua.pro/">
+<link rel="dns-prefetch" href="https://stat.hdvbua.pro/">
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html { height: 100%; overflow: hidden; }
+body { height: 100%; margin: 0; padding: 0; overflow: hidden; background: black; }
+</style><script src="https://hdvbua.pro/player/playerjs.55.ad.t.js?v=1"></script>
+</head>
+<body>
+<div id="player_1693" class="PL" style="width:100%;height:100%"></div>
+<script>
+var ref_domain = (window.location != window.parent.location) ?
+			document.referrer :
+			document.location.href;
+
+let midroll_off = false;
+if(document.referrer && (document.referrer === "https://lavakino.cc/" || document.referrer === 'https://skomua.online/')){
+    midroll_off = true;
+}
+
+var player = new Playerjs({
+                    id: "player_1693",
+				    file: "https://s10.hdvbua.pro/media2/hls/films/home.alone.1990.bdrip.1080p.h.265_5775/hls/index.m3u8",
+				    subtitle: "",
+				    poster: "https://s10.hdvbua.pro/media2/content/stream/films/home.alone.1990.bdrip.1080p.h.265_5775/screen.jpg",
+                    //forbidden_quality: "Авто",
+                    //forbidden_quality: "720p,1080p,Авто",
+                    default_quality: "480p",
+				    parent_domain: "",
+				    label: "",
+				    preroll: "",
+                    default_adblock: 1,
+                    vast_replace: {"{site_name}":"Uaserials_pro", "(site_name)":"Uaserials_pro", "(domain)":ref_domain,"(ua)":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7; rv:128.0) Gecko/20100101 Firefox/128.0","(ip)":"192.0.2.1"},
+                    //hlsconfig: {loader:CustomTSLoader}
+                    label: "hdvbua.pro",
+                                        preroll_deny:"",
+                    midroll_deny:(midroll_off ? "vast10758,vast12010,vast10748,vast12029,vast12033,vast12079,vast12154" : ""),
+                                        
+                                    });
+</script>
+<script>
+function PlayerjsEvents(event, id, info) {
+
+    
+    //console.log(event);
+    //console.log(id);
+    //console.log(info);
+    if (event == "vast_Impression" || event == "vast_complete") {
+		var url = getOrigin();
+
+	    var xhr = new XMLHttpRequest();
+        xhr.open("POST", "https://stat.hdvbua.pro/api/hit", true);
+        xhr.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+        xhr.withCredentials = true; 
+        xhr.onload = function() {
+            if (xhr.status !== 200) {
+                console.log('Request failed.  Returned status of ' + xhr.status);
+            }
+        };
+        
+        info = JSON.parse(info);
+        xhr.send(JSON.stringify({referer: encodeURI(url), cd: window.location.href, event: event, id: id, ad_id: info['id']}));
+	}
+}
+
+
+function getOrigin() {
+    let origin = "";
+
+    if (location.ancestorOrigins && location.ancestorOrigins.length > 0) {
+        origin = location.ancestorOrigins[0];
+    }
+    if (!origin && document.referrer) {
+        try {
+            origin = new URL(document.referrer).origin;
+        } catch (e) {}
+    }
+    if (!origin) {
+        let perf = performance.getEntriesByType("navigation")[0]?.name;
+        if (perf) {
+            try {
+                origin = new URL(perf).origin;
+            } catch (e) {}
+        }
+    }
+    if (!origin) {
+        try {
+            origin = window.top.location.origin;
+        } catch (e) {}
+    }
+    if (!origin) {
+        origin = location.origin;
+    }
+    if (!origin || origin === "null") {
+        return '';
+    }
+    return origin;
+}
+</script>
+<!-- 0.0020089149475098 -->
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"e858a690dae5489793aff269ff67ad15","r":1,"spa":2}' crossorigin="anonymous"></script>
+</body>
+</html>
