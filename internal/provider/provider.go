@@ -5,6 +5,7 @@ package provider
 
 import (
 	"context"
+	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -77,6 +78,8 @@ type TitleInfo struct {
 type Page struct {
 	Titles  []TitleCard `json:"titles"`
 	HasMore bool        `json:"has_more"`
+	// Partial — одне з джерел не відповіло, тож список може бути неповним (див. Set).
+	Partial bool `json:"partial,omitempty"`
 }
 
 type CatalogKind string
@@ -295,6 +298,24 @@ func CleanText(s string) string {
 // шкодять, а у назвах трапляються.
 func isBidiControl(r rune) bool {
 	return r == 0x200e || r == 0x200f || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069)
+}
+
+// SameHostURL розгортає посилання зі сторінки відносно base і повертає його лише
+// тоді, коли воно веде на той самий сайт; nil — чужий хост, облікові дані в адресі
+// або не http(s).
+func SameHostURL(base *url.URL, raw string) *url.URL {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	link, err := base.Parse(raw)
+	if err != nil || link.User != nil || !strings.EqualFold(link.Host, base.Host) {
+		return nil
+	}
+	if link.Scheme != "https" && link.Scheme != "http" {
+		return nil
+	}
+	return link
 }
 
 // reValidSlug — DLE-слаг: числовий id новини, дефіс, ascii-слово. Той самий

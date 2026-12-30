@@ -4,10 +4,8 @@
 package extractor
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -82,15 +80,7 @@ func (t fixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Host != t.host {
 		return nil, httpx.ErrSkip
 	}
-	b, err := os.ReadFile(filepath.Join(t.dir, "embed.html"))
-	if err != nil {
-		return nil, fmt.Errorf("фікстура embed.html: %w", err)
-	}
-	return &http.Response{
-		StatusCode: http.StatusOK,
-		Body:       io.NopCloser(bytes.NewReader(b)),
-		Header:     http.Header{},
-	}, nil
+	return httpx.FileResponse(filepath.Join(t.dir, "embed.html"))
 }
 
 // recordReferer — сайт-каталог, з якого embed відкривається насправді: хости

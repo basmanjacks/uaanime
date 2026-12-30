@@ -161,8 +161,22 @@ func TestSearchEmptyVersusUnknownPage(t *testing.T) {
 		t.Fatalf("порожній запит: %+v, %v", page, err)
 	}
 	for _, body := range []string{"", "<html><body><div class=\"new-grid\">картки нового дизайну</div></body></html>"} {
-		if _, err := parseSearch([]byte(body)); !errors.Is(err, errs.ErrProvider) {
+		if _, err := parseSearch([]byte(body), 1); !errors.Is(err, errs.ErrProvider) {
 			t.Errorf("parseSearch(%q) = %v, очікував ErrProvider", body, err)
+		}
+	}
+}
+
+// За останньою сторінкою сайт віддає її ж ще раз — повторювати ті самі картки не можна.
+func TestSearchPastTheEnd(t *testing.T) {
+	for _, file := range []string{"testdata/search-grid.html", "testdata/search-grid-paged-2.html"} {
+		body, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err := parseSearch(body, 3)
+		if err != nil || len(page.Titles) != 0 || page.HasMore {
+			t.Errorf("%s: сторінка 3 = %d карток, HasMore %v, %v; очікував порожню", file, len(page.Titles), page.HasMore, err)
 		}
 	}
 }
@@ -228,7 +242,7 @@ func parseSearchFile(t *testing.T, file string) provider.Page {
 	if err != nil {
 		t.Fatalf("ReadFile: %v", err)
 	}
-	page, err := parseSearch(body)
+	page, err := parseSearch(body, 1)
 	if err != nil {
 		t.Fatalf("parseSearch(%s): %v", file, err)
 	}
@@ -314,7 +328,7 @@ func TestSearchTruncatedCard(t *testing.T) {
 		`<article class="story"><h2 itemprop="name">` + link + `</h2><div class="story_infa"><dt>Рік виходу аніме:</dt>`,
 		`<div class="as-grid"><div class="box"><div class="news_2"><div class="title2">` + link + `</div><div class="news_2_infa"><dt>Рік виходу аніме:</dt>`,
 	} {
-		page, err := parseSearch([]byte(html))
+		page, err := parseSearch([]byte(html), 1)
 		if err != nil || len(page.Titles) != 1 {
 			t.Errorf("parseSearch(%q) = %d карток, %v", html, len(page.Titles), err)
 		}
@@ -546,7 +560,7 @@ func gridCard(href, name string) string {
 // URL картки будується зі слага, а не з href: ворожа сторінка не має змоги
 // скерувати застосунок на loopback (звідти й фетч, і запис у library.json).
 func TestCardURLIgnoresHref(t *testing.T) {
-	page, err := parseSearch([]byte(gridCard("http://127.0.0.1:9200/1-x.html", "Тайтл")))
+	page, err := parseSearch([]byte(gridCard("http://127.0.0.1:9200/1-x.html", "Тайтл")), 1)
 	if err != nil {
 		t.Fatalf("parseSearch: %v", err)
 	}
@@ -570,7 +584,7 @@ func TestCardFromAnchorRejectsBadSlug(t *testing.T) {
 		"https://anitube.in.ua/4465-фрірен.html",
 		"https://anitube.in.ua/frren.html",
 	} {
-		page, _ := parseSearch([]byte(gridCard(href, "Назва")))
+		page, _ := parseSearch([]byte(gridCard(href, "Назва")), 1)
 		if len(page.Titles) != 0 {
 			t.Errorf("parseSearch(%q) = %+v, очікував порожньо", href, page.Titles)
 		}
@@ -579,7 +593,7 @@ func TestCardFromAnchorRejectsBadSlug(t *testing.T) {
 
 // Назва зі сторінки — недовірений текст: ESC-послідовність у ній перемалювала б термінал.
 func TestCardNameIsCleaned(t *testing.T) {
-	page, err := parseSearch([]byte(gridCard("https://anitube.in.ua/1-x.html", "Тайтл\x1b[2J")))
+	page, err := parseSearch([]byte(gridCard("https://anitube.in.ua/1-x.html", "Тайтл\x1b[2J")), 1)
 	if err != nil {
 		t.Fatalf("parseSearch: %v", err)
 	}

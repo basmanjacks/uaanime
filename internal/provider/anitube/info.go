@@ -131,7 +131,7 @@ func titlePoster(doc *goquery.Document, base *url.URL) string {
 	src, _ := doc.Find("span.story_post img[src]").First().Attr("src")
 	og, _ := doc.Find(`meta[property="og:image"]`).First().Attr("content")
 	for _, raw := range []string{src, og} {
-		if link := sameHostURL(base, raw); link != nil && link.Scheme == "https" {
+		if link := provider.SameHostURL(base, raw); link != nil && link.Scheme == "https" {
 			return link.String()
 		}
 	}
@@ -153,7 +153,7 @@ func relatedTitles(doc *goquery.Document, base *url.URL, current string) ([]prov
 	seen := map[string]bool{current: true}
 	var related []provider.TitleRef
 	add := func(href, name, fallback string) *provider.TitleRef {
-		link := sameHostURL(base, href)
+		link := provider.SameHostURL(base, href)
 		if link == nil {
 			return nil
 		}
@@ -193,19 +193,4 @@ func relatedTitles(doc *goquery.Document, base *url.URL, current string) ([]prov
 		add(href, article.Find("span.link").First().Text(), alt)
 	})
 	return related, next
-}
-
-func sameHostURL(base *url.URL, raw string) *url.URL {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil
-	}
-	link, err := base.Parse(raw)
-	if err != nil || link.User != nil || !strings.EqualFold(link.Host, base.Host) {
-		return nil
-	}
-	if link.Scheme != "https" && link.Scheme != "http" {
-		return nil
-	}
-	return link
 }

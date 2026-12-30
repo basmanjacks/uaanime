@@ -32,9 +32,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -113,19 +111,26 @@ func (c *Client) Search(ctx context.Context, q string, page int) (provider.Page,
 	if err != nil {
 		return provider.Page{}, fmt.Errorf("пошук: %w", err)
 	}
-	return parseSearch(body)
+	return parseSearch(body, page)
 }
 
 // parseSearch — сторінка пошуку цілком. Нуль карток — це «нічого не знайдено»
 // лише тоді, коли так каже сам сайт. Інакше розмітка змінилась, і мовчазний
 // порожній список брехав би: так 2026-12 пошук «не знаходив» нічого, а doctor
 // показував, що джерело працює.
-func parseSearch(body []byte) (provider.Page, error) {
+//
+// page — сторінка, яку просили. За межами видачі сайт віддає останню сторінку ще
+// раз (перевірено 2026-12-30: nav.as-pager b[aria-current="page"] — її справжній
+// номер, без пагінатора це 1), а для викликача там порожньо.
+func parseSearch(body []byte, page int) (provider.Page, error) {
 	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
 	if err != nil {
 		return provider.Page{}, fmt.Errorf("пошук: розбір HTML: %w: %w", errs.ErrProvider, err)
 	}
 	if cards := newsCards(doc.Find("div.as-grid div.news_2")); len(cards) > 0 {
+		if page > servedPage(doc) {
+			return provider.Page{}, nil
+		}
 		more := doc.Find("nav.as-pager a[rel=next]").Length() > 0
 		return provider.Page{Titles: cards, HasMore: more}, nil
 	}
@@ -136,6 +141,15 @@ func parseSearch(body []byte) (provider.Page, error) {
 		return provider.Page{}, nil
 	}
 	return provider.Page{}, fmt.Errorf("пошук: ні карток, ні p.as-empty (сайт змінив розмітку?): %w", errs.ErrProvider)
+}
+
+// servedPage — номер сторінки, яку сайт віддав насправді.
+func servedPage(doc *goquery.Document) int {
+	current := doc.Find(`nav.as-pager b[aria-current="page"]`).First().Text()
+	if n, err := strconv.Atoi(provider.CleanText(current)); err == nil {
+		return n
+	}
+	return 1
 }
 
 // Catalog: обидві добірки живуть на одній сторінці — головній. Окремих URL для
@@ -669,20 +683,5 @@ func (c *Client) get(ctx context.Context, rawURL, referer string) ([]byte, error
 	}
 	setCommonHeaders(req, referer)
 	body, err := httpx.Do(c.http, req)
-	return body, siteErr(err)
-}
-
-func siteErr(err error) error {
-	if err == nil {
-		return nil
-	}
-	var status *httpx.StatusError
-	if errors.As(err, &status) {
-		return &errs.SiteError{Reason: errs.ReasonForStatus(status.Code), RetryAfter: status.RetryAfter, Err: err}
-	}
-	var netErr net.Error
-	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
-		return &errs.SiteError{Reason: errs.ReasonTimeout, Err: err}
-	}
-	return err
+	return body, httpx.SiteErr(err)
 }

@@ -3,10 +3,8 @@
 package anitube
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -117,15 +115,7 @@ func (t fixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func (t fixtureTransport) serve(name string) (*http.Response, error) {
-	b, err := os.ReadFile(filepath.Join(t.dir, name))
-	if err != nil {
-		return nil, fmt.Errorf("фікстура %s: %w", name, err)
-	}
-	return &http.Response{
-		StatusCode: http.StatusOK,
-		Body:       io.NopCloser(bytes.NewReader(b)),
-		Header:     http.Header{},
-	}, nil
+	return httpx.FileResponse(filepath.Join(t.dir, name))
 }
 
 // RecordFixtures переписує канонічні фікстури з живого сайту. Запускається

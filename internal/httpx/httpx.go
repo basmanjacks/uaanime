@@ -6,10 +6,15 @@
 package httpx
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -99,6 +104,23 @@ func Do(client *http.Client, req *http.Request) ([]byte, error) {
 	return body, nil
 }
 
+// SiteErr додає до помилки сайту-каталогу машинозчитувану причину (errs.SiteError):
+// статус відповіді або тайм-аут. Решта помилок і nil лишаються як є.
+func SiteErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	var status *StatusError
+	if errors.As(err, &status) {
+		return &errs.SiteError{Reason: errs.ReasonForStatus(status.Code), RetryAfter: status.RetryAfter, Err: err}
+	}
+	var netErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+		return &errs.SiteError{Reason: errs.ReasonTimeout, Err: err}
+	}
+	return err
+}
+
 // ParseRetryAfter читає кількість секунд або HTTP-дату й обмежує затримку добою.
 func ParseRetryAfter(v string, now time.Time) time.Duration {
 	const limit = 24 * time.Hour
@@ -124,6 +146,19 @@ func ParseRetryAfter(v string, now time.Time) time.Duration {
 // ErrSkip повертає фікстурний RoundTripper, якщо запит не з його домену —
 // MultiTransport тоді пробує наступний.
 var ErrSkip = errors.New("httpx: транспорт не обробляє цей запит")
+
+// FileResponse — відповідь 200 із вмістом файла: спільне тіло всіх фікстурних транспортів.
+func FileResponse(path string) (*http.Response, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("фікстура %s: %w", filepath.Base(path), err)
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(bytes.NewReader(b)),
+		Header:     http.Header{},
+	}, nil
+}
 
 // MultiTransport перебирає транспорти по черзі; жодного мережевого fallback немає —
 // у фікстурному режимі невідомий запит є помилкою, а не приводом піти в мережу.

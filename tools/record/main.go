@@ -16,6 +16,7 @@ import (
 	"github.com/basmanjacks/uaanime/internal/extractor/tortuga"
 	"github.com/basmanjacks/uaanime/internal/httpx"
 	"github.com/basmanjacks/uaanime/internal/provider/anitube"
+	"github.com/basmanjacks/uaanime/internal/provider/kinovezha"
 )
 
 func main() { os.Exit(run()) }
@@ -24,7 +25,7 @@ func main() { os.Exit(run()) }
 // не виконується (контекст лишається живим до завершення процесу).
 func run() int {
 	onlyNew := flag.Bool("new", false, "записати лише нові фікстури AniTube")
-	only := flag.String("only", "", "записати лише один крок за іменем (anitube, ashdi, tortuga, moonanime, moonanime-net)")
+	only := flag.String("only", "", "записати лише один крок за іменем (anitube, kinovezha, ashdi, tortuga, moonanime, moonanime-net)")
 	title := flag.String("title", "", "записати лише одну канонічну фікстуру тайтлу AniTube за іменем файла (напр. title-studio-error)")
 	flag.Parse()
 	if (*onlyNew && *only != "") || (*title != "" && (*onlyNew || *only != "")) {
@@ -66,6 +67,7 @@ func run() int {
 		run  func(context.Context, *http.Client, string) error
 	}{
 		{"anitube", "internal/provider/anitube/testdata", anitube.RecordFixtures},
+		{"kinovezha", "internal/provider/kinovezha/testdata", kinovezha.RecordFixtures},
 		{"ashdi", "internal/extractor/ashdi/testdata", ashdi.RecordFixtures},
 		{"tortuga", "internal/extractor/tortuga/testdata", tortuga.RecordFixtures},
 		{"moonanime", "internal/extractor/moonanime/testdata", moonanime.RecordFixtures},
