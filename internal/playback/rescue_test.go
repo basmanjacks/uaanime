@@ -17,10 +17,14 @@ type slowSpare struct {
 	providertest.Stub
 	more    []provider.Source
 	rescues int
+	during  func() // що встигає статися, поки триває довший пошук
 }
 
 func (p *slowSpare) Rescue(context.Context, provider.TitleRef) ([]provider.Source, error) {
 	p.rescues++
+	if p.during != nil {
+		p.during()
+	}
 	return p.more, nil
 }
 
@@ -136,8 +140,67 @@ func TestReleaseChoicesRescue(t *testing.T) {
 		more: []provider.Source{{Kind: provider.KindMulti, Embed: live, Episode: 1}},
 	}
 	engine := &Engine{Provider: p, Lib: &library.Library{}, Extractors: []extractor.Extractor{stubExtractor{handle: live}}}
-	choices, err := engine.ReleaseChoices(t.Context(), provider.TitleRef{Provider: "stub", Slug: "1-title"}, 1)
+	ref := provider.TitleRef{Provider: "stub", Slug: "1-title"}
+	choices, err := engine.ReleaseChoices(t.Context(), ref, 1)
 	if err != nil || len(choices) != 1 {
 		t.Fatalf("ReleaseChoices = %+v, %v", choices, err)
+	}
+
+	// Єдиний реліз береться без питань, тож самі субтитри — привід шукати далі,
+	// хіба що людина їх і хоче.
+	const subs = "https://subs.invalid/1"
+	p.Stub = sourcesStub([]provider.Source{{Kind: provider.KindSub, Embed: subs, Episode: 1}})
+	for _, tc := range []struct {
+		prefer provider.Kind
+		want   int
+	}{{"", 2}, {provider.KindSub, 1}} {
+		engine := &Engine{Provider: p, Lib: &library.Library{}, Extractors: []extractor.Extractor{stubExtractor{handle: live}, stubExtractor{handle: subs}}}
+		choices, err := engine.ReleaseChoicesWith(t.Context(), ref, 1, Hints{NoLocal: true, Prefs: library.Prefs{PreferKind: tc.prefer}})
+		if err != nil || len(choices) != tc.want {
+			t.Errorf("перевага %q: %+v, %v", tc.prefer, choices, err)
+		}
+	}
+}
+
+// Поки тривав довший пошук, паралельний запит знайшов своє: memo має обидва.
+func TestRescueKeepsConcurrentlyFoundSources(t *testing.T) {
+	ref := provider.TitleRef{Provider: "stub", Slug: "1-title"}
+	src := func(embed string) provider.Source {
+		return provider.Source{Kind: provider.KindMulti, Embed: embed, Episode: 1}
+	}
+	p := &slowSpare{Stub: sourcesStub(nil), more: []provider.Source{src("https://b.invalid/1")}}
+	engine := &Engine{Provider: p, Lib: &library.Library{}}
+	p.during = func() { engine.rememberSources(ref, 1, []provider.Source{src("https://c.invalid/1")}) }
+	engine.moreSources(t.Context(), ref, 1, []provider.Source{src("https://a.invalid/1")})
+	if got, _ := engine.cachedSources(ref, 1); len(got) != 3 {
+		t.Errorf("memo = %+v", got)
+	}
+}
+
+// Екстрактор дав адресу, а CDN її не віддає: завантажувач питає довший пошук.
+func TestDownloadTargetSearchesFurther(t *testing.T) {
+	const dead, live = "https://dead.invalid/1", "https://live.invalid/1"
+	src := func(embed string, kind provider.Kind) provider.Source {
+		return provider.Source{Kind: kind, Embed: embed, Episode: 1}
+	}
+	host := func(embed string) stubExtractor {
+		return stubExtractor{handle: embed, streams: []extractor.Stream{{URL: embed + ".m3u8"}}}
+	}
+	p := &slowSpare{
+		Stub: sourcesStub([]provider.Source{src(dead, provider.KindMulti)}),
+		more: []provider.Source{src(dead, provider.KindMulti), src(live, provider.KindMulti), src("https://subs.invalid/1", provider.KindSub)},
+	}
+	engine := &Engine{Provider: p, Lib: &library.Library{}, Extractors: []extractor.Extractor{host(dead), host(live), host("https://subs.invalid/1")}}
+	ref := provider.TitleRef{Provider: "stub", Slug: "1-title"}
+	res, err := engine.Resolve(t.Context(), ref, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := engine.DownloadTarget(t.Context(), ref, 1, res)
+	if p.rescues != 0 {
+		t.Errorf("довший пошук без потреби: %d", p.rescues)
+	}
+	if more := target.More(t.Context()); len(more) != 1 || more[0][0].URL != live+".m3u8" {
+		t.Errorf("More = %+v", more)
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/basmanjacks/uaanime/internal/download"
 	"github.com/basmanjacks/uaanime/internal/errs"
+	"github.com/basmanjacks/uaanime/internal/extractor"
 	"github.com/basmanjacks/uaanime/internal/httpx"
 	"github.com/basmanjacks/uaanime/internal/i18n"
 	"github.com/basmanjacks/uaanime/internal/playback"
@@ -327,13 +329,7 @@ func (s *downloadSession) selectRelease(ep int, req episodeRequest) (playback.Hi
 		if err != nil {
 			return download.Target{}, err
 		}
-		return download.Target{
-			Streams:    res.Streams,
-			Alternates: eng.AlternateStreams(ctx, ref, ep, res),
-			Studio:     res.Source.Studio,
-			Kind:       res.Source.Kind,
-			Name:       res.Name,
-		}, nil
+		return eng.DownloadTarget(ctx, ref, ep, res), nil
 	}
 
 	return hints, resolve, nil
@@ -552,11 +548,7 @@ func dryRunEpisode(ctx context.Context, eng *playback.Engine, f *httpx.Fetcher, 
 	if err != nil {
 		return fail(err)
 	}
-	target := download.Target{
-		Streams:    selected.Streams,
-		Alternates: eng.AlternateStreams(ctx, ref, ep, selected),
-	}
-	plan, err := download.BuildBestPlan(ctx, f, target.Groups(), 0)
+	plan, err := download.BuildTargetPlan(ctx, f, eng.DownloadTarget(ctx, ref, ep, selected), 0)
 	if err != nil {
 		return fail(err)
 	}
@@ -579,7 +571,7 @@ func checkQuality(ctx context.Context, f *httpx.Fetcher, resolve download.Resolv
 	if err != nil {
 		return err
 	}
-	plan, err := download.BuildBestPlan(planCtx, f, target.Groups(), height)
+	plan, err := download.BuildTargetPlan(planCtx, f, target, height)
 	if err != nil {
 		return err
 	}
@@ -608,20 +600,24 @@ func bestQuality(ctx context.Context, f *httpx.Fetcher, resolve download.Resolve
 	}
 	best, planned := 0, false
 	var firstErr error
-	for _, streams := range target.Groups() {
-		plan, err := download.BuildPlan(planCtx, f, streams)
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
+	check := func(groups [][]extractor.Stream) {
+		for _, streams := range groups {
+			plan, err := download.BuildPlan(planCtx, f, streams)
+			if err != nil {
+				firstErr = cmp.Or(firstErr, err)
+				continue
 			}
-			continue
-		}
-		planned = true
-		for _, h := range plan.Heights() {
-			if h <= limit {
-				best = max(best, h)
+			planned = true
+			for _, h := range plan.Heights() {
+				if h <= limit {
+					best = max(best, h)
+				}
 			}
 		}
+	}
+	check(target.Groups())
+	if !planned && target.More != nil {
+		check(target.More(planCtx))
 	}
 	if !planned {
 		return 0, firstErr

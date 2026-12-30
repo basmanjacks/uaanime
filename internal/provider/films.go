@@ -253,10 +253,11 @@ func (f *Films) elsewhere(ctx context.Context, ref TitleRef, info TitleInfo, tim
 	if i := slices.IndexFunc(seen, func(c TitleCard) bool { return sameRef(c.TitleRef, ref) }); i >= 0 {
 		wanted = wanted.or(identityOf(seen[i]))
 	}
-	wanted = identityOf(TitleCard{TitleRef: info.TitleRef, OriginalName: info.OriginalName, Year: info.Year}).or(wanted)
+	wanted = pageIdentity(info).or(wanted)
 	if wanted.year == 0 {
 		return nil // без року не відрізнити від ремейка
 	}
+	wanted = wanted.widen(slices.DeleteFunc(slices.Clone(seen), func(c TitleCard) bool { return c.Provider == ref.Provider }))
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	found := make([]Film, len(f.sites))
@@ -284,8 +285,13 @@ func (f *Films) find(ctx context.Context, site FilmSite, wanted identity) Film {
 			if err != nil {
 				continue
 			}
-			page := TitleCard{TitleRef: film.Info.TitleRef, OriginalName: film.Info.OriginalName, Year: film.Info.Year}
-			if !identityOf(page).or(identityOf(c)).same(wanted) {
+			// Спершу сторінка сама доводить, що вона про фільм із картки, і лише
+			// тоді картка доповнює те, чого на сторінці немає.
+			card, page := identityOf(c), pageIdentity(film.Info)
+			if page.year == 0 {
+				page.year = card.year
+			}
+			if !page.same(card) || !page.or(card).same(wanted) {
 				continue
 			}
 			if len(film.Sources) > 0 {
@@ -307,8 +313,8 @@ func (f *Films) find(ctx context.Context, site FilmSite, wanted identity) Film {
 			if film, ok := open(page.Titles); ok {
 				return film
 			}
-			if !page.HasMore || len(tried) > 0 {
-				break
+			if !page.HasMore || noVideo.Info.Name != "" {
+				break // далі нічого або фільм знайдено, але без відео
 			}
 		}
 	}
@@ -370,6 +376,10 @@ func identityOf(c TitleCard) identity {
 	return id
 }
 
+func pageIdentity(info TitleInfo) identity {
+	return identityOf(TitleCard{TitleRef: info.TitleRef, OriginalName: info.OriginalName, Year: info.Year})
+}
+
 func splitNames(s string) []string {
 	var out []string
 	for _, n := range strings.Split(s, " / ") {
@@ -396,6 +406,25 @@ func (a identity) or(b identity) identity {
 	return a
 }
 
+// widen додає назви з cards — карток інших сайтів, які ведуть на той самий фільм,
+// зокрема через третю: «Сам удома» ↔ «Home Alone» ↔ «Один вдома».
+func (a identity) widen(cards []TitleCard) identity {
+	for {
+		rest := slices.DeleteFunc(cards, func(c TitleCard) bool {
+			id := identityOf(c)
+			if !id.same(a) {
+				return false
+			}
+			a = a.or(id)
+			return true
+		})
+		if len(rest) == len(cards) {
+			return a
+		}
+		cards = rest
+	}
+}
+
 // conflicts — фільми напевно різні: інший рік або інша назва мовою оригіналу.
 // Однойменні українською фільми одного року трапляються («Піноккіо», 2022).
 func (a identity) conflicts(b identity) bool {
@@ -413,11 +442,15 @@ func (a identity) bothOriginal(b identity) bool { return len(a.originals) > 0 &&
 
 // sameOriginal: оригінал теж пишуть по-різному — «Dune» і «Dune: Part One», «Home
 // Alone 5: …» і «Home Alone: …». Таке — той самий фільм, лише коли збіглася й уся
-// українська назва.
+// українська назва, а номери частин, якщо вони є в обох, однакові.
 func (a identity) sameOriginal(b identity) bool {
 	return anySame(a.originals, b.originals) || anyPair(a.names, b.names, func(x, y string) bool { return filmKey(x) == filmKey(y) }) &&
 		anyPair(a.originals, b.originals, func(x, y string) bool {
-			short, long := titleWords(x), titleWords(y)
+			short, shortNumbers := titleWords(x)
+			long, longNumbers := titleWords(y)
+			if len(shortNumbers) > 0 && len(longNumbers) > 0 && !slices.Equal(shortNumbers, longNumbers) {
+				return false
+			}
 			if len(short) > len(long) {
 				short, long = long, short
 			}
@@ -425,10 +458,16 @@ func (a identity) sameOriginal(b identity) bool {
 		})
 }
 
-// titleWords — слова назви без чисел.
-func titleWords(name string) []string {
-	words := strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-	return slices.DeleteFunc(words, func(w string) bool { return strings.Trim(w, "0123456789") == "" })
+// titleWords — слова назви й окремо числа з неї.
+func titleWords(name string) (words, numbers []string) {
+	for _, w := range strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if strings.Trim(w, "0123456789") == "" {
+			numbers = append(numbers, w)
+		} else {
+			words = append(words, w)
+		}
+	}
+	return words, numbers
 }
 
 func anySame(a, b []string) bool {

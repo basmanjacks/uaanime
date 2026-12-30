@@ -67,6 +67,8 @@ type Plan struct {
 	// spares — плани решти хостів релізу: ними закінчує завантаження, коли цей
 	// хост замовкне посередині.
 	spares []*Plan
+	// more — Target.More, поки його не питали.
+	more func(ctx context.Context) [][]extractor.Stream
 }
 
 // variant — одна й та сама якість на одному з хостів.
@@ -78,16 +80,52 @@ type variant struct {
 // variants — q із цього плану, далі вона ж із запасних. Інше розширення не
 // підходить: ім'я файла вже зайнято.
 func (p *Plan) variants(q Quality) []variant {
-	out := []variant{{p.Kind, q}}
-	for _, spare := range p.spares {
-		same, ok := spare.Pick(q.Height)
-		if !ok || q.Height == 0 || spare.Ext != p.Ext ||
-			slices.ContainsFunc(out, func(v variant) bool { return v.q.URL == same.URL }) {
+	return p.addVariants([]variant{{p.Kind, q}}, p.spares)
+}
+
+func (p *Plan) addVariants(known []variant, plans []*Plan) []variant {
+	height := known[0].q.Height
+	for _, spare := range plans {
+		same, ok := spare.Pick(height)
+		if !ok || height == 0 || spare.Ext != p.Ext ||
+			slices.ContainsFunc(known, func(v variant) bool { return v.q.URL == same.URL }) {
 			continue
 		}
-		out = append(out, variant{spare.Kind, same})
+		known = append(known, variant{spare.Kind, same})
 	}
-	return out
+	return known
+}
+
+// moreVariants — та сама якість на хостах, які знаходить лише довший пошук.
+func (p *Plan) moreVariants(ctx context.Context, f *httpx.Fetcher, known []variant) []variant {
+	if p.more == nil {
+		return nil
+	}
+	plans, _ := buildPlans(ctx, f, p.more(ctx))
+	return p.addVariants(slices.Clip(known), plans)[len(known):]
+}
+
+// BuildTargetPlan — BuildBestPlan для Target. Коли відомі хости не дали відео
+// (або саме цієї якості), питає ще й Target.More.
+func BuildTargetPlan(ctx context.Context, f *httpx.Fetcher, tgt Target, height int) (*Plan, error) {
+	plan, err := BuildBestPlan(ctx, f, tgt.Groups(), height)
+	if err == nil {
+		if _, ok := plan.Pick(height); ok || tgt.More == nil {
+			plan.more = tgt.More
+			return plan, nil
+		}
+	}
+	if tgt.More == nil {
+		return nil, err
+	}
+	more, moreErr := BuildBestPlan(ctx, f, tgt.More(ctx), height)
+	if moreErr != nil {
+		return plan, err
+	}
+	if _, ok := more.Pick(height); err == nil && !ok {
+		return plan, nil
+	}
+	return more, nil
 }
 
 // NewFetcher збирає Fetcher завантажувача. Єдина точка, де на httpx.Fetcher
@@ -151,17 +189,8 @@ func BuildPlan(ctx context.Context, f *httpx.Fetcher, streams []extractor.Stream
 // Хост, що не дав плану, відкидається мовчки, поки план дав хоч один; інакше —
 // помилка першої групи, як і раніше з BuildPlan.
 func BuildBestPlan(ctx context.Context, f *httpx.Fetcher, groups [][]extractor.Stream, height int) (*Plan, error) {
-	plans := make([]*Plan, len(groups))
-	planErrs := make([]error, len(groups))
-	forEach(len(groups), planWorkers, func(i int) {
-		if len(groups[i]) == 0 {
-			planErrs[i] = fmt.Errorf("хост без потоків: %w", errs.ErrNoStream)
-			return
-		}
-		plans[i], planErrs[i] = BuildPlan(ctx, f, groups[i])
-	})
+	usable, err := buildPlans(ctx, f, groups)
 	var best *Plan
-	usable := slices.DeleteFunc(plans, func(p *Plan) bool { return p == nil || len(p.Qualities) == 0 })
 	for _, p := range usable {
 		if height > 0 {
 			if _, ok := p.Pick(height); ok {
@@ -174,7 +203,7 @@ func BuildBestPlan(ctx context.Context, f *httpx.Fetcher, groups [][]extractor.S
 		}
 	}
 	if best == nil {
-		return nil, firstErr(planErrs)
+		return nil, err
 	}
 	for _, p := range usable {
 		if p != best {
@@ -182,6 +211,19 @@ func BuildBestPlan(ctx context.Context, f *httpx.Fetcher, groups [][]extractor.S
 		}
 	}
 	return best, nil
+}
+
+// buildPlans — плани хостів, які відповіли, і помилка першого, що ні.
+func buildPlans(ctx context.Context, f *httpx.Fetcher, groups [][]extractor.Stream) ([]*Plan, error) {
+	plans, planErrs := make([]*Plan, len(groups)), make([]error, len(groups))
+	forEach(len(groups), planWorkers, func(i int) {
+		if len(groups[i]) == 0 {
+			planErrs[i] = fmt.Errorf("хост без потоків: %w", errs.ErrNoStream)
+			return
+		}
+		plans[i], planErrs[i] = BuildPlan(ctx, f, groups[i])
+	})
+	return slices.DeleteFunc(plans, func(p *Plan) bool { return p == nil || len(p.Qualities) == 0 }), firstErr(planErrs)
 }
 
 // Pick обирає точну якість. height == 0 означає «найвища доступна».

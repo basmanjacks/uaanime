@@ -274,6 +274,55 @@ func TestSavedFilmPlaysOfflineWithStaleCache(t *testing.T) {
 	}
 }
 
+// Збережені субтитри фільму не випереджають озвучення, яке є онлайн, але без
+// мережі грають. А улюблена студія аніме збереженому фільму не заважає.
+func TestSavedFilmKindAgainstOnline(t *testing.T) {
+	ref := provider.TitleRef{Provider: "films", Slug: "307-home", Name: "Сам удома (1990)"}
+	const voiced = "https://handled.invalid/embed"
+	online := sourcesStub([]provider.Source{{Kind: provider.KindMulti, Embed: voiced, Episode: 1}})
+	offline := providertest.Stub{SourcesFn: func(context.Context, provider.TitleRef, int) ([]provider.Source, error) {
+		return nil, errs.ErrOffline
+	}}
+	for _, tc := range []struct {
+		name   string
+		saved  provider.Kind
+		prefs  library.Prefs
+		stub   providertest.Stub
+		online bool
+	}{
+		{name: "саби на диску, озвучення онлайн", saved: provider.KindSub, stub: online, online: true},
+		{name: "саби на диску, мережі немає", saved: provider.KindSub, stub: offline},
+		{name: "людина хоче саби", saved: provider.KindSub, prefs: library.Prefs{PreferKind: provider.KindSub}, stub: online},
+		{name: "улюблена студія аніме", saved: provider.KindMulti, prefs: library.Prefs{FavoriteStudio: "FanVoxUA"}, stub: hostileProvider(t)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			films := t.TempDir()
+			folder := filepath.Join(films, ref.Name)
+			path := download.Path(films, folder, download.Parts{Title: ref.Name, Episode: 1, Height: 1080, Ext: ".ts", Film: true})
+			if err := os.MkdirAll(folder, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("медіа"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := download.WriteMarker(folder, download.Marker{Provider: ref.Provider, Slug: ref.Slug, Name: ref.Name}); err != nil {
+				t.Fatal(err)
+			}
+			if err := download.WriteSidecar(path, download.Sidecar{Provider: ref.Provider, Slug: ref.Slug, Name: ref.Name, Episode: 1, Kind: tc.saved, Height: 1080}); err != nil {
+				t.Fatal(err)
+			}
+			engine := &Engine{
+				Provider: filmsStub{tc.stub}, Lib: &library.Library{}, FilmsDir: films, Prefs: tc.prefs,
+				Extractors: []extractor.Extractor{stubExtractor{streams: []extractor.Stream{{URL: "https://video.invalid/stream.m3u8"}}}},
+			}
+			res, err := engine.Resolve(t.Context(), ref, 1, nil)
+			if err != nil || res.Local == tc.online {
+				t.Fatalf("Resolve = %+v, %v", res, err)
+			}
+		})
+	}
+}
+
 // Порожня папка завантажень нічого не змінює: звичайний мережевий шлях.
 func TestResolveWithoutSavedFileGoesToNetwork(t *testing.T) {
 	const streamURL = "https://video.invalid/stream.m3u8"

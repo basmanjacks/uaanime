@@ -66,6 +66,8 @@ func TestTabFrame(t *testing.T) {
 		{name: "трейлер першим", tabs: "<i>Трейлер</i><i>Онлайн</i>", blocks: trailer + film, want: "film"},
 		{name: "лише трейлер", tabs: "<i>Трейлер</i>", blocks: trailer},
 		{name: "блок фільму зник", tabs: "<i>Онлайн</i><i>Трейлер</i>", blocks: trailer, broken: true},
+		{name: "вкладка трейлера зникла", tabs: "<i>Онлайн</i>", blocks: trailer + film, broken: true},
+		{name: "вкладку перейменовано", tabs: "<i>Дивитися</i><i>Трейлер</i>", blocks: film + trailer, broken: true},
 		{name: "порожній блок", tabs: "<i>Онлайн</i>", blocks: `<div class="b"></div>`, broken: true},
 		{name: "вкладок немає", blocks: film, broken: true},
 	} {

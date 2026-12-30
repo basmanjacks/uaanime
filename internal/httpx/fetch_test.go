@@ -227,6 +227,30 @@ func TestProbeClassifiesServerError(t *testing.T) {
 	}
 }
 
+// Замість протухлого потоку CDN буває віддає сторінку з кодом 200. Справжнє ж
+// відео не можна відкинути через вигаданий Content-Type.
+func TestProbeRejectsWhatIsNotVideo(t *testing.T) {
+	video := "\x1aE\xdf\xa3" + strings.Repeat("\x00\x01", 600)
+	for _, tc := range []struct {
+		name, path, contentType, body string
+		ok                            bool
+	}{
+		{name: "сторінка", path: "/a.mp4", contentType: "video/mp4", body: "<!DOCTYPE html><html><body>Ой</body></html>"},
+		{name: "JSON", path: "/a.mp4", contentType: "application/json", body: `{"error":"expired"}`},
+		{name: "порожньо", path: "/a.mp4", contentType: "video/mp4"},
+		{name: "m3u8 без плейлиста", path: "/index.m3u8", contentType: "application/octet-stream", body: video},
+		{name: "відео з чужим типом", path: "/a.webm", contentType: "text/html", body: video, ok: true},
+	} {
+		f := stub(t, "cdn.test", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", tc.contentType)
+			_, _ = w.Write([]byte(tc.body))
+		})
+		if _, err := f.Probe(t.Context(), "https://cdn.test"+tc.path, streamHeaders); (err == nil) != tc.ok || !tc.ok && !errors.Is(err, errs.ErrProvider) {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+}
+
 func TestProbeClassifiesTransportFailureAsOffline(t *testing.T) {
 	f := NewFetcher(roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return nil, &net.OpError{Op: "dial", Err: errors.New("network is unreachable")}

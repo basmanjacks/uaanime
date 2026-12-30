@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
@@ -301,6 +302,9 @@ func (f *Fetcher) Probe(ctx context.Context, rawURL string, headers map[string]s
 			p.Kind, p.Body = ProbePlaylist, body
 			return p, nil
 		}
+		if err := checkMedia(p.FinalURL, p.ContentType, body); err != nil {
+			return nil, err
+		}
 		p.Kind = ProbeFile
 		if cr.Total > 0 {
 			p.Total = cr.Total
@@ -325,6 +329,9 @@ func (f *Fetcher) Probe(ctx context.Context, rawURL string, headers map[string]s
 			p.Kind, p.Body = ProbePlaylist, body
 			return p, nil
 		}
+		if err := checkMedia(p.FinalURL, p.ContentType, body); err != nil {
+			return nil, err
+		}
 		p.Kind = ProbeFile
 		if res.ContentLength > 0 {
 			p.Total = res.ContentLength
@@ -337,6 +344,24 @@ func (f *Fetcher) Probe(ctx context.Context, rawURL string, headers map[string]s
 	default:
 		return nil, statusErr(rawURL, res.StatusCode)
 	}
+}
+
+// checkMedia відкидає те, що напевно не відео: сторінку чи JSON з кодом 200, які
+// CDN віддає замість протухлого потоку, і .m3u8 без плейлиста всередині. Інакше
+// завантажувач зберіг би їх як фільм, а заміна ще й прибрала б справжній файл.
+// Невідомі байти пропускаються: відеохости часто брешуть про Content-Type.
+func checkMedia(finalURL, contentType string, body []byte) error {
+	declared, _, _ := mime.ParseMediaType(contentType)
+	sniffed, _, _ := mime.ParseMediaType(http.DetectContentType(body))
+	u, err := url.Parse(finalURL)
+	switch {
+	case len(body) == 0,
+		sniffed == "text/html", sniffed == "text/xml",
+		strings.HasPrefix(sniffed, "text/") && (declared == "text/html" || declared == "application/json"),
+		err == nil && strings.HasSuffix(strings.ToLower(u.Path), ".m3u8"):
+		return fmt.Errorf("%s: замість відео прийшло %q: %w", finalURL, sniffed, errs.ErrProvider)
+	}
+	return nil
 }
 
 func checkFileSize(rawURL string, total int64) error {

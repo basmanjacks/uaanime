@@ -77,9 +77,12 @@ type Target struct {
 	// переваги. План береться з хоста з найвищою якістю (BuildBestPlan):
 	// 1080p буває лише на другому плеєрі.
 	Alternates [][]extractor.Stream
-	Studio     string
-	Kind       provider.Kind
-	Name       string
+	// More шукає той самий реліз довше — на повільних сайтах. Викликається, лише
+	// коли решта хостів не дала відео; nil — шукати більше ніде.
+	More   func(ctx context.Context) [][]extractor.Stream
+	Studio string
+	Kind   provider.Kind
+	Name   string
 }
 
 // Groups — потоки за хостами: обраний рушієм першим, далі Alternates.
@@ -247,7 +250,7 @@ func download(ctx context.Context, f *httpx.Fetcher, j Job, p *Progress, report 
 	if j.Release != (provider.Release{}) && !provider.SameRelease(j.Release, provider.Release{Studio: tgt.Studio, Kind: tgt.Kind}) {
 		return fmt.Errorf("обраний реліз недоступний: %w", errs.ErrNoStream)
 	}
-	plan, err := BuildBestPlan(ctx, f, tgt.Groups(), j.Height)
+	plan, err := BuildTargetPlan(ctx, f, tgt, j.Height)
 	if err != nil {
 		return err
 	}
@@ -402,13 +405,25 @@ func download(ctx context.Context, f *httpx.Fetcher, j Job, p *Progress, report 
 // сегменти різних хостів не змішуються, бо нарізані й закодовані по-різному.
 func fill(ctx context.Context, f *httpx.Fetcher, plan *Plan, q Quality, part *os.File, p *Progress, report func(Progress), watch *stallWatch) error {
 	var first error
-	for _, v := range plan.variants(q) {
+	queue, searched := plan.variants(q), false
+	for i := 0; ; i++ {
+		if i == len(queue) && !searched {
+			queue, searched = append(queue, plan.moreVariants(ctx, f, queue)...), true
+		}
+		if i == len(queue) {
+			return first
+		}
+		v := queue[i]
 		if first != nil {
 			if err := rewind(part); err != nil {
 				return err
 			}
-			p.Bytes, p.SegmentsDone = 0, 0
+			p.Bytes, p.SegmentsDone, p.BytesPerSec, p.ETA = 0, 0, 0, 0
 			p.Total, p.Exact, p.Segments = v.q.Bytes, v.q.Exact, v.q.Segments
+			report(*p)
+			if err := checkSpace(filepath.Dir(part.Name()), v.q.Bytes); err != nil {
+				return err
+			}
 		}
 		err := pour(ctx, f, v, part, p, report, watch)
 		if err == nil {
@@ -421,7 +436,6 @@ func fill(ctx context.Context, f *httpx.Fetcher, plan *Plan, q Quality, part *os
 			return err
 		}
 	}
-	return first
 }
 
 // pour переливає один варіант у part.

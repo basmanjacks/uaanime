@@ -438,13 +438,7 @@ func (m *Model) downloadJob(ref provider.TitleRef, ep int, release provider.Rele
 			if err != nil {
 				return download.Target{}, err
 			}
-			return download.Target{
-				Streams:    res.Streams,
-				Alternates: eng.AlternateStreams(ctx, ref, ep, res),
-				Studio:     res.Source.Studio,
-				Kind:       res.Source.Kind,
-				Name:       res.Name,
-			}, nil
+			return eng.DownloadTarget(ctx, ref, ep, res), nil
 		},
 	}
 }

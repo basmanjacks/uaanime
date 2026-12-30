@@ -199,7 +199,7 @@ func topQuality(s *downloadSession, resolve download.ResolveFunc) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	plan, err := download.BuildBestPlan(ctx, s.f, target.Groups(), 0)
+	plan, err := download.BuildTargetPlan(ctx, s.f, target, 0)
 	if err != nil {
 		return 0, err
 	}

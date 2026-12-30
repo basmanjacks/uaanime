@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -131,20 +132,23 @@ func HasSection(links *goquery.Selection, sections ...string) bool {
 	return found
 }
 
+const trailerTab = "Трейлер"
+
 // TabFrame — адреса iframe з вкладки label. Вкладки й блоки стоять в однаковому
 // порядку. Трейлер буває на тому самому відеохості, що й фільм, тому брати
-// «перший iframe на сторінці» не можна, а коли блоків менше за вкладки, порядок уже
-// не доводить нічого. "" без помилки — є інші вкладки, а фільму ще немає.
+// «перший iframe на сторінці» не можна, а коли блоків не рівно стільки, скільки
+// вкладок, порядок уже не доводить нічого. "" без помилки — є лише трейлер, а
+// фільму ще немає; незнайома вкладка замість label — змінена розмітка.
 func TabFrame(tabs, blocks *goquery.Selection, label string) (string, error) {
-	index := -1
-	tabs.EachWithBreak(func(i int, tab *goquery.Selection) bool {
-		if provider.CleanText(tab.Text()) == label {
-			index = i
-		}
-		return index < 0
-	})
+	labels := Texts(tabs)
+	for i := range labels {
+		labels[i] = provider.CleanText(labels[i])
+	}
+	index := slices.Index(labels, label)
 	switch {
-	case tabs.Length() == 0 || blocks.Length() < tabs.Length():
+	case len(labels) == 0 || blocks.Length() != len(labels):
+		return "", ErrNoPlayer()
+	case index < 0 && slices.ContainsFunc(labels, func(l string) bool { return l != trailerTab }):
 		return "", ErrNoPlayer()
 	case index < 0:
 		return "", nil

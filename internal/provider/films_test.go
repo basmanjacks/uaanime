@@ -32,6 +32,7 @@ type fakeFilm struct {
 	noVideo              bool
 	kind                 provider.Kind // "" — multi
 	pageYear             int           // на сторінці інший рік, ніж у картці
+	pageName             string        // на сторінці інша назва, ніж у картці
 }
 
 func (s *filmSite) ID() string   { return s.id }
@@ -89,6 +90,9 @@ func (s *filmSite) Film(ctx context.Context, ref provider.TitleRef) (provider.Fi
 	film := provider.Film{Info: provider.TitleInfo{TitleRef: ref, OriginalName: f.original, Year: f.year}}
 	if f.pageYear != 0 {
 		film.Info.Year = f.pageYear
+	}
+	if f.pageName != "" {
+		film.Info.Name = f.pageName
 	}
 	if !f.noVideo {
 		film.Sources = []provider.Source{{Kind: cmp.Or(f.kind, provider.KindMulti), Embed: "https://" + s.id + "/" + f.slug, Episode: 1}}
@@ -270,6 +274,7 @@ func TestFilmsNeverMixDifferentFilms(t *testing.T) {
 		{{name: "Піноккіо (2024)", original: "Pinocchio"}, {name: "Піноккіо (2024)", original: "Guillermo del Toro's Pinocchio"}},
 		{{name: "Зона 1 (2024)", original: "Zone One"}, {name: "Зона (2024)", original: "The Zone"}},
 		{{name: "Дюна (2024)"}, {name: "Дюна: Пророцтво (2024)"}},
+		{{name: "Вихід (2024)", original: "Exit 2"}, {name: "Вихід (2024)", original: "Exit 3"}},
 		{{name: "Піноккіо (2024)", original: "Pinocchio"}, {name: "Піноккіо: Правдива історія (2024)", original: "Pinocchio: A True Story"}},
 	} {
 		wanted, other := pair[0], pair[1]
@@ -313,9 +318,12 @@ func TestFilmsLookPastFirstCandidate(t *testing.T) {
 	other := fakeFilm{slug: "2", name: "Інше (2001)", year: 2001}
 	wrong := fakeFilm{slug: "3", name: shrek.name, year: 2001, pageYear: 2002}
 	right := fakeFilm{slug: "4", name: shrek.name, year: 2001}
+	foreign := fakeFilm{slug: "5", name: shrek.name, year: 2001, pageName: "Інший фільм (2001)"}
 	for name, b := range map[string]*filmSite{
-		"друга сторінка":  {id: "b", perPage: 1, films: []fakeFilm{other, right}},
-		"другий кандидат": {id: "b", films: []fakeFilm{wrong, right}},
+		"друга сторінка":                      {id: "b", perPage: 1, films: []fakeFilm{other, right}},
+		"другий кандидат":                     {id: "b", films: []fakeFilm{wrong, right}},
+		"невдалий кандидат, а потрібний далі": {id: "b", perPage: 1, films: []fakeFilm{wrong, right}},
+		"сторінка про інший фільм":            {id: "b", films: []fakeFilm{foreign, right}},
 	} {
 		films := provider.NewFilms(&filmSite{id: "a", down: errs.ErrOffline}, b)
 		if sources, err := films.Sources(t.Context(), ref, 1); err != nil || !slices.Equal(embeds(sources), []string{"https://b/4"}) {
@@ -364,5 +372,23 @@ func TestFilmsMergeSpellingsOfOriginal(t *testing.T) {
 		if page, err := films.Search(t.Context(), "", 1); err != nil || len(page.Titles) != 1 {
 			t.Errorf("%s: %v, %v", pair[0].name, names(page.Titles), err)
 		}
+	}
+}
+
+// Три картки злилися ланцюжком: спільний оригінал, далі спільна друга назва.
+// Останню теж треба знайти, коли перші дві замовкли.
+func TestFilmsFollowChainOfNames(t *testing.T) {
+	a := &filmSite{id: "a", films: []fakeFilm{{slug: "1", name: "Сам удома (1990)", original: "Home Alone", year: 1990}}}
+	b := &filmSite{id: "b", films: []fakeFilm{{slug: "2", name: "Один вдома / Сам дома (1990)", original: "Home Alone", year: 1990}}}
+	c := &filmSite{id: "c", films: []fakeFilm{{slug: "3", name: "Сам дома (1990)", year: 1990}}}
+	films := provider.NewFilms(a, b, c)
+	page, err := films.Search(t.Context(), "дома", 1)
+	if err != nil || len(page.Titles) != 1 {
+		t.Fatalf("видача %v, %v", names(page.Titles), err)
+	}
+	a.pageErr, b.pageErr = errs.ErrProvider, errs.ErrProvider
+	sources, err := films.Rescue(t.Context(), page.Titles[0].TitleRef)
+	if err != nil || !slices.Equal(embeds(sources), []string{"https://c/3"}) {
+		t.Errorf("Rescue = %v, %v", embeds(sources), err)
 	}
 }

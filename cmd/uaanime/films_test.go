@@ -201,13 +201,55 @@ func TestFilmFallsBackToOtherSites(t *testing.T) {
 		{"resolve", filmID, "--json"},
 		{"episodes", filmID, "--fresh", "--json"},
 		{"info", filmID, "--json"},
-		{"download", filmID, "--dry-run", "--json"},
 	} {
 		code, out, errOut := runCLI(t, args...)
 		mustExit(t, 0, code, out, errOut)
 	}
 	ft.failHost("ashdi.vip", fault{status: http.StatusNotFound})
 	mustContain(t, "без сайту і двох хостів", played(), "hdvbua.pro")
+}
+
+// Сайт упав, а фільм уже в бібліотеці: заміна бере відео з іншого сайту. Коли ж
+// відеохост замість потоку віддає сторінку, старий файл лишається на місці.
+func TestFilmReplaceFromOtherSite(t *testing.T) {
+	dataDir, _, _ := downloadEnv(t, downloadtest.HLSOptions{
+		Segments: 3, Host: "ashdi.vip", Referer: "https://ashdi.vip/",
+	})
+	films := t.TempDir()
+	cfg, err := json.Marshal(map[string]string{"films_dir": films})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "config.json"), cfg, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	streams := newTransport()
+	ft := newFaultTransport()
+	ft.next = streams
+	newTransport = func() http.RoundTripper { return ft } // повертає downloadEnv
+	ft.failHost("tortuga.tw", fault{status: http.StatusInternalServerError})
+	ft.failHost("hdvbua.pro", fault{status: http.StatusInternalServerError})
+
+	code, out, errOut := runCLI(t, "download", filmID, "--quality", "720", "--json")
+	mustExit(t, 0, code, out, errOut)
+	before := walkDir(t, films)
+
+	ft.next = fixtureTransport() // на адресу потоку приходить HTML
+	code, out, errOut = runCLI(t, "download", filmID, "--replace", "--json")
+	mustExit(t, 1, code, out, errOut)
+	if got := walkDir(t, films); !slices.Equal(got, before) {
+		t.Fatalf("після невдалої заміни %v, було %v", got, before)
+	}
+
+	ft.next = streams
+	ft.failHost("kinovezha.tv", fault{err: errs.ErrOffline})
+	code, out, errOut = runCLI(t, "download", filmID, "--replace", "--json")
+	mustExit(t, 0, code, out, errOut)
+	var got downloadResult
+	mustJSON(t, out, &got)
+	if got.Height != 1080 || filepath.Ext(got.Path) != ".ts" {
+		t.Fatalf("збережено %+v", got)
+	}
 }
 
 // Один сайт мовчить: решта показана, а людина знає, що список неповний.

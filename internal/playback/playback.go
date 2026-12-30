@@ -180,17 +180,36 @@ func (e *Engine) sources(ctx context.Context, ref provider.TitleRef, ep int) ([]
 	if err != nil {
 		return nil, err
 	}
-	e.rememberSources(ref, ep, sources)
-	return sources, nil
+	return e.rememberSources(ref, ep, sources), nil
 }
 
-func (e *Engine) rememberSources(ref provider.TitleRef, ep int, sources []provider.Source) {
+// rememberSources додає джерела до memo й повертає все, що там тепер є. Поки
+// йшов цей запит, паралельний міг знайти своє — воно не губиться.
+func (e *Engine) rememberSources(ref provider.TitleRef, ep int, sources []provider.Source) []provider.Source {
+	key := sourceKey{Provider: ref.Provider, Slug: ref.Slug, Episode: ep}
 	e.sourcesMu.Lock()
 	defer e.sourcesMu.Unlock()
 	if e.sourcesCache == nil {
 		e.sourcesCache = make(map[sourceKey]sourcesEntry)
 	}
-	e.sourcesCache[sourceKey{Provider: ref.Provider, Slug: ref.Slug, Episode: ep}] = sourcesEntry{at: time.Now(), sources: sources}
+	entry := e.sourcesCache[key]
+	if time.Since(entry.at) >= sourcesTTL {
+		entry = sourcesEntry{at: time.Now()}
+	}
+	entry.sources = slices.Concat(entry.sources, unknownSources(entry.sources, sources))
+	e.sourcesCache[key] = entry
+	return entry.sources
+}
+
+// unknownSources — ті з found, чиїх плеєрів у known ще немає.
+func unknownSources(known, found []provider.Source) []provider.Source {
+	var out []provider.Source
+	for _, s := range found {
+		if !slices.ContainsFunc(known, func(k provider.Source) bool { return k.Embed == s.Embed }) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // moreSources — джерела понад known, які провайдер знаходить довшим пошуком
@@ -205,9 +224,7 @@ func (e *Engine) moreSources(ctx context.Context, ref provider.TitleRef, ep int,
 	if err != nil {
 		return nil
 	}
-	more = slices.DeleteFunc(more, func(s provider.Source) bool {
-		return slices.ContainsFunc(known, func(k provider.Source) bool { return k.Embed == s.Embed })
-	})
+	more = unknownSources(known, more)
 	if len(more) > 0 {
 		e.rememberSources(ref, ep, slices.Concat(known, more))
 	}
@@ -321,10 +338,14 @@ func (e *Engine) ReleaseChoicesWith(ctx context.Context, ref provider.TitleRef, 
 	if err != nil && len(local) == 0 {
 		return nil, err
 	}
-	choices := library.ReleaseChoices(append(local, e.playable(sources)...))
-	if len(choices) == 0 {
-		choices = library.ReleaseChoices(e.playable(e.moreSources(ctx, ref, ep, sources)))
+	found := slices.Concat(local, e.playable(sources))
+	voiced := slices.ContainsFunc(found, func(s provider.Source) bool { return s.Kind != provider.KindSub })
+	wantsSub := library.WantsSub(library.Pin{Studio: h.StudioPin, Kind: h.KindPin}, h.Prefs)
+	if err == nil && !voiced && (len(found) == 0 || !wantsSub) {
+		// Самі субтитри — ще не весь вибір: єдиний реліз інтерфейс бере без питань.
+		found = append(found, e.playable(e.moreSources(ctx, ref, ep, sources))...)
 	}
+	choices := library.ReleaseChoices(found)
 	if len(choices) == 0 {
 		class := errs.ErrNoStream
 		if len(sources) > 0 {
@@ -391,6 +412,9 @@ func (h Hints) mediaTitle(name string, ep int) string {
 // sync: читає Lib.
 func (e *Engine) ResolveHints(ref provider.TitleRef, ep int) Hints {
 	h := Hints{Name: ref.Name, Prefs: e.Prefs, DownloadDir: e.DirFor(ref), Film: e.IsFilm(ref)}
+	if h.Film {
+		h.Prefs.FavoriteStudio = "" // студій сайти фільмів не називають, улюблена — про аніме
+	}
 	title := e.Lib.TitleByRef(ref)
 	if title == nil {
 		return h
@@ -425,9 +449,13 @@ func (e *Engine) ResolveWith(ctx context.Context, ref provider.TitleRef, ep int,
 	title := savedEpisode(ref, h)
 	// Явний фільтр не віддається короткому локальному шляху: той обирає за
 	// перевагами, а не за фільтром.
+	var localSubs *Resolved
 	if h.Filter.IsZero() {
 		if res := e.preferredLocal(ref, ep, h, title); res != nil {
-			return res, nil
+			if !h.Film || res.Source.Kind != provider.KindSub || library.WantsSub(res.Pin, res.Prefs) {
+				return res, nil
+			}
+			localSubs = res // озвучення фільму могло з'явитися онлайн
 		}
 	}
 	files := title.Files[ep]
@@ -436,10 +464,14 @@ func (e *Engine) ResolveWith(ctx context.Context, ref provider.TitleRef, ep int,
 		files = nil // удруге — лише мережа: файли вже враховано
 		return res, err
 	}
-	return withRescue(ctx, e, ref, ep, try, func(res *Resolved) bool {
+	res, err := withRescue(ctx, e, ref, ep, try, func(res *Resolved) bool {
 		// Субтитри замість озвучення, яке впало, — лише коли його немає ніде.
 		return res.Source.Kind != provider.KindSub || library.WantsSub(res.Pin, res.Prefs)
 	})
+	if err != nil && localSubs != nil {
+		return localSubs, nil // без мережі збережений фільм усе одно грає
+	}
+	return res, err
 }
 
 // resolveLocal — саме той файл, який обрала людина (h.LocalPath).
@@ -648,6 +680,27 @@ func (e *Engine) AlternateStreams(ctx context.Context, ref provider.TitleRef, ep
 	if err != nil {
 		return nil
 	}
+	return e.releaseStreams(ctx, res, sources)
+}
+
+// DownloadTarget — усе, що завантажувачу треба знати про обраний реліз res.
+// async-safe: Lib не читає.
+func (e *Engine) DownloadTarget(ctx context.Context, ref provider.TitleRef, ep int, res *Resolved) download.Target {
+	known, _ := e.cachedSources(ref, ep)
+	return download.Target{
+		Streams:    res.Streams,
+		Alternates: e.AlternateStreams(ctx, ref, ep, res),
+		More: func(ctx context.Context) [][]extractor.Stream {
+			return e.releaseStreams(ctx, res, e.moreSources(ctx, ref, ep, known))
+		},
+		Studio: res.Source.Studio,
+		Kind:   res.Source.Kind,
+		Name:   res.Name,
+	}
+}
+
+// releaseStreams — потоки релізу res із sources, крім хоста, який уже обрано.
+func (e *Engine) releaseStreams(ctx context.Context, res *Resolved, sources []provider.Source) [][]extractor.Stream {
 	var out [][]extractor.Stream
 	for _, src := range matchingRelease(sources, releaseOf(res.Source)) {
 		if src.Embed == res.Source.Embed {

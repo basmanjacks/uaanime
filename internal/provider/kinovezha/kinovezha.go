@@ -55,7 +55,7 @@ func film(doc *goquery.Document) (filmsite.Page, error) {
 		return filmsite.Page{}, errs.ErrSeries
 	}
 	player, err := filmsite.TabFrame(doc.Find(".tabs-block__select--player span:not(.comm-tab)"),
-		doc.Find(".inner-page__player .tabs-block__content"), "Плеєр")
+		doc.Find(".inner-page__player .tabs-block__content.video-inside"), "Плеєр")
 	if err != nil {
 		return filmsite.Page{}, err
 	}
