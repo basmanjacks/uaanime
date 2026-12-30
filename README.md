@@ -203,7 +203,7 @@ uaanime version [--json]     # або uaanime --version
 `version --json` дає `version` і `features` — список можливостей цієї збірки
 (`dry_run_range`, `layout_plex`, `error_reason`, `info`, `layout_auto`, `download_range`,
 `progress`, `next_season`, `continue`, `catalog`, `stats`, `trash`, `remove`,
-`replace`, `upgrade`); скрипт перевіряє назву
+`replace`, `upgrade`, `films`); скрипт перевіряє назву
 в списку, а не номер версії.
 
 `info <title-id> --json` — відомості зі сторінки тайтлу одним запитом. Усі ключі є завжди;
