@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/basmanjacks/uaanime/internal/download"
 	"github.com/basmanjacks/uaanime/internal/errs"
 	"github.com/basmanjacks/uaanime/internal/extractor"
 	"github.com/basmanjacks/uaanime/internal/i18n"
@@ -192,28 +193,45 @@ func (e *Engine) rememberSources(ref provider.TitleRef, ep int, sources []provid
 	e.sourcesCache[sourceKey{Provider: ref.Provider, Slug: ref.Slug, Episode: ep}] = sourcesEntry{at: time.Now(), sources: sources}
 }
 
-// withRescue повторює невдалий try із джерелами, які провайдер знайшов деінде
-// (provider.Rescuer). У memo лишаються тільки вони: решта щойно не заграла. Якщо
-// й вони не допомогли, повертається перша помилка. async-safe.
-func withRescue[T any](ctx context.Context, e *Engine, ref provider.TitleRef, ep int, try func() (T, error)) (T, error) {
-	got, err := try()
+// moreSources — джерела понад known, які провайдер знаходить довшим пошуком
+// (provider.Rescuer); nil — таких немає. У memo лягають разом із known: хост, що
+// не відповів зараз, за хвилину може ожити. async-safe.
+func (e *Engine) moreSources(ctx context.Context, ref provider.TitleRef, ep int, known []provider.Source) []provider.Source {
 	rescuer, ok := e.Provider.(provider.Rescuer)
-	if err == nil || !ok {
-		return got, err
+	if !ok || ctx.Err() != nil {
+		return nil
 	}
-	known, ok := e.cachedSources(ref, ep)
-	if !ok {
-		return got, err // джерел не дала й сама сторінка: там запасні вже шукали
+	more, err := rescuer.Rescue(ctx, ref)
+	if err != nil {
+		return nil
 	}
-	more, rescueErr := rescuer.Rescue(ctx, ref)
 	more = slices.DeleteFunc(more, func(s provider.Source) bool {
 		return slices.ContainsFunc(known, func(k provider.Source) bool { return k.Embed == s.Embed })
 	})
-	if rescueErr != nil || len(more) == 0 {
+	if len(more) > 0 {
+		e.rememberSources(ref, ep, slices.Concat(known, more))
+	}
+	return more
+}
+
+// withRescue пробує відомі джерела серії, а коли вони не дали нічого, чого
+// вистачає (enough), — ще й moreSources. Якщо й ті не кращі, лишається перший
+// підсумок. async-safe.
+func withRescue[T any](ctx context.Context, e *Engine, ref provider.TitleRef, ep int, try func([]provider.Source) (T, error), enough func(T) bool) (T, error) {
+	sources, err := e.sources(ctx, ref, ep)
+	if err != nil {
+		var none T
+		return none, err
+	}
+	got, err := try(sources)
+	if err == nil && enough(got) {
+		return got, nil
+	}
+	more := e.moreSources(ctx, ref, ep, sources)
+	if len(more) == 0 {
 		return got, err
 	}
-	e.rememberSources(ref, ep, more)
-	if again, againErr := try(); againErr == nil {
+	if again, againErr := try(more); againErr == nil && (err != nil || enough(again)) {
 		return again, nil
 	}
 	return got, err
@@ -304,6 +322,9 @@ func (e *Engine) ReleaseChoicesWith(ctx context.Context, ref provider.TitleRef, 
 		return nil, err
 	}
 	choices := library.ReleaseChoices(append(local, e.playable(sources)...))
+	if len(choices) == 0 {
+		choices = library.ReleaseChoices(e.playable(e.moreSources(ctx, ref, ep, sources)))
+	}
 	if len(choices) == 0 {
 		class := errs.ErrNoStream
 		if len(sources) > 0 {
@@ -401,7 +422,24 @@ func (e *Engine) ResolveWith(ctx context.Context, ref provider.TitleRef, ep int,
 	if h.LocalPath != "" {
 		return resolveLocal(ref, ep, h)
 	}
-	return withRescue(ctx, e, ref, ep, func() (*Resolved, error) { return e.resolveOnce(ctx, ref, ep, h, onEvent) })
+	title := savedEpisode(ref, h)
+	// Явний фільтр не віддається короткому локальному шляху: той обирає за
+	// перевагами, а не за фільтром.
+	if h.Filter.IsZero() {
+		if res := e.preferredLocal(ref, ep, h, title); res != nil {
+			return res, nil
+		}
+	}
+	files := title.Files[ep]
+	try := func(sources []provider.Source) (*Resolved, error) {
+		res, err := e.resolveFrom(ctx, ref, ep, h, title.Ref.Name, files, sources, onEvent)
+		files = nil // удруге — лише мережа: файли вже враховано
+		return res, err
+	}
+	return withRescue(ctx, e, ref, ep, try, func(res *Resolved) bool {
+		// Субтитри замість озвучення, яке впало, — лише коли його немає ніде.
+		return res.Source.Kind != provider.KindSub || library.WantsSub(res.Pin, res.Prefs)
+	})
 }
 
 // resolveLocal — саме той файл, який обрала людина (h.LocalPath).
@@ -418,20 +456,8 @@ func resolveLocal(ref provider.TitleRef, ep int, h Hints) (*Resolved, error) {
 	return nil, fmt.Errorf("локальний файл серії %d: %w", ep, errs.ErrSavedFileMissing)
 }
 
-func (e *Engine) resolveOnce(ctx context.Context, ref provider.TitleRef, ep int, h Hints, onEvent func(Event)) (*Resolved, error) {
-	title := savedEpisode(ref, h)
-	files := title.Files[ep]
-	// Явний фільтр не віддається короткому локальному шляху: той обирає за
-	// перевагами, а не за фільтром.
-	if h.Filter.IsZero() {
-		if res := e.preferredLocal(ref, ep, h, title); res != nil {
-			return res, nil
-		}
-	}
-	sources, err := e.sources(ctx, ref, ep)
-	if err != nil {
-		return nil, err
-	}
+// resolveFrom обирає й відкриває реліз серед локальних files і мережевих sources.
+func (e *Engine) resolveFrom(ctx context.Context, ref provider.TitleRef, ep int, h Hints, savedName string, files []download.SavedFile, sources []provider.Source, onEvent func(Event)) (*Resolved, error) {
 	sources = append(localSources(files, ep), sources...)
 	if h.Release != (provider.Release{}) {
 		sources = matchingRelease(sources, h.Release)
@@ -467,7 +493,7 @@ func (e *Engine) resolveOnce(ctx context.Context, ref provider.TitleRef, ep int,
 			break
 		}
 		if f, ok := fileForRelease(files, releaseOf(*chosen)); ok && offlineErr == nil {
-			res := resolvedFile(ref, ep, h, title.Ref.Name, f)
+			res := resolvedFile(ref, ep, h, savedName, f)
 			res.Pin = pin
 			res.Deviation = library.DeviationOf(pin, *chosen)
 			res.Candidates = library.ReleaseChoices(e.playableWithLocal(candidates, files))
@@ -562,14 +588,12 @@ func (e *Engine) ResolveAll(ctx context.Context, ref provider.TitleRef, ep int) 
 // prefs потрібні лише правилу «--studio без --kind не дає субтитрів, поки є
 // озвучення». async-safe.
 func (e *Engine) ResolveAllFiltered(ctx context.Context, ref provider.TitleRef, ep int, f ReleaseFilter, prefs library.Prefs) ([]Candidate, error) {
-	return withRescue(ctx, e, ref, ep, func() ([]Candidate, error) { return e.resolveAllOnce(ctx, ref, ep, f, prefs) })
+	return withRescue(ctx, e, ref, ep, func(sources []provider.Source) ([]Candidate, error) {
+		return e.candidates(ctx, ep, sources, f, prefs)
+	}, func([]Candidate) bool { return true })
 }
 
-func (e *Engine) resolveAllOnce(ctx context.Context, ref provider.TitleRef, ep int, f ReleaseFilter, prefs library.Prefs) ([]Candidate, error) {
-	sources, err := e.sources(ctx, ref, ep)
-	if err != nil {
-		return nil, err
-	}
+func (e *Engine) candidates(ctx context.Context, ep int, sources []provider.Source, f ReleaseFilter, prefs library.Prefs) ([]Candidate, error) {
 	if len(sources) == 0 {
 		return nil, fmt.Errorf("серія %d: провайдер не повернув джерел: %w", ep, errs.ErrNoStream)
 	}

@@ -188,15 +188,12 @@ func (a *app) newDownloadSession(sigCtx context.Context, id string, isRange bool
 	if opt.replace {
 		// Замінюємо те, що вже має назву на диску: збій сайту чи нова назва на
 		// ньому не мають перейменовувати серії посеред сезону.
-		ref.Name = download.Index(dir)[download.RefKey(ref)].Ref.Name
+		if saved := download.Index(dir)[download.RefKey(ref)].Ref.Name; saved != "" {
+			ref.Name = saved
+		}
 	}
 	// Назва потрібна до зняття підказок, а Info доповнює marker тим самим запитом.
 	meta := download.MarkerMeta(dir, ref)
-	if ref.Name == "" {
-		if t := a.lib.TitleByRef(ref); t != nil {
-			ref.Name = t.Name
-		}
-	}
 	nameCtx, cancelName := context.WithTimeout(sigCtx, nameTimeout)
 	if ref.Name == "" || meta.OriginalName == "" || meta.Year == 0 {
 		if info, err := a.provider.Info(nameCtx, ref); err == nil {
@@ -437,6 +434,9 @@ func (a *app) cmdDownloadDryRun(id string, first, last int, isRange bool, opt op
 	if opt.replace {
 		if dir, ok = a.targetDir(opt, a.provider.IsFilm(ref)); !ok {
 			return usageError(a.json)
+		}
+		if saved := download.Index(dir)[download.RefKey(ref)].Ref.Name; saved != "" {
+			ref.Name = saved // та сама назва, що й у справжній заміні
 		}
 	}
 	n := last - first + 1

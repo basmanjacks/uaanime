@@ -327,10 +327,11 @@ func SameHostURL(base *url.URL, raw string) *url.URL {
 	return link
 }
 
-// reValidSlug — DLE-слаг (числовий id новини, дефіс, ascii-слово) або «movie-слово»
-// сайту, що номерів не має. Той самий шаблон валідує CLI-аргумент, кеш і
-// library.json, тому живе тут, а не в провайдері.
-var reValidSlug = regexp.MustCompile(`^(?:\d+|movie)-[A-Za-z0-9_-]+$`)
+// reValidSlug — DLE-слаг: числовий id новини, дефіс, ascii-слово. Той самий
+// шаблон валідує CLI-аргумент, кеш і library.json, тому живе тут, а не в провайдері.
+// Розширювати його не можна: старіша версія застосунку викине з library.json тайтл
+// зі слагом, якого не знає, разом із прогресом.
+var reValidSlug = regexp.MustCompile(`^\d+-[A-Za-z0-9_-]+$`)
 
 func ValidSlug(slug string) bool { return reValidSlug.MatchString(slug) }
 

@@ -20,7 +20,7 @@ type Full interface {
 // фільмами не зливаються: каталоги майже не перетинаються.
 type Set struct {
 	Anime Full
-	Films Films
+	Films *Films
 }
 
 // IsFilm — чи веде ref на фільм: тайтл з однією серією без сезонів і новинок.

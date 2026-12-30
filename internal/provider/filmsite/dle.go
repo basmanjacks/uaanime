@@ -133,8 +133,9 @@ func HasSection(links *goquery.Selection, sections ...string) bool {
 
 // TabFrame — адреса iframe з вкладки label. Вкладки й блоки стоять в однаковому
 // порядку. Трейлер буває на тому самому відеохості, що й фільм, тому брати
-// «перший iframe на сторінці» не можна. "" — вкладки немає: фільму ще немає.
-func TabFrame(tabs, blocks *goquery.Selection, label string) string {
+// «перший iframe на сторінці» не можна, а коли блоків менше за вкладки, порядок уже
+// не доводить нічого. "" без помилки — є інші вкладки, а фільму ще немає.
+func TabFrame(tabs, blocks *goquery.Selection, label string) (string, error) {
 	index := -1
 	tabs.EachWithBreak(func(i int, tab *goquery.Selection) bool {
 		if provider.CleanText(tab.Text()) == label {
@@ -142,16 +143,23 @@ func TabFrame(tabs, blocks *goquery.Selection, label string) string {
 		}
 		return index < 0
 	})
-	if index < 0 {
-		return ""
+	switch {
+	case tabs.Length() == 0 || blocks.Length() < tabs.Length():
+		return "", ErrNoPlayer()
+	case index < 0:
+		return "", nil
 	}
 	frame := blocks.Eq(index).Find("iframe").First()
 	for _, attr := range []string{"data-src", "src"} {
 		if src := strings.TrimSpace(frame.AttrOr(attr, "")); src != "" {
-			return src
+			return src, nil
 		}
 	}
-	return ""
+	return "", ErrNoPlayer()
+}
+
+func ErrNoPlayer() error {
+	return fmt.Errorf("плеєра не знайдено (сайт змінив розмітку?): %w", errs.ErrProvider)
 }
 
 // AfterBullet — частина рядка «2001 • Shrek» після крапки.

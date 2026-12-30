@@ -11,7 +11,7 @@ const (
 	searchQuery = "Сам удома"
 	emptyQuery  = "щщщщйцу"
 
-	filmSlug = "movie-sam-udoma-1-odyn-vdoma4"
+	filmSlug = "0-sam-udoma-1-odyn-vdoma4"
 )
 
 var fixtures = filmsite.Fixtures{

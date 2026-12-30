@@ -61,9 +61,9 @@ func failed(err error) func(context.Context, string, int) (provider.Page, error)
 
 // Усе про тайтл відповідає його сайт, а не перший-ліпший.
 func TestSetRoutesByRef(t *testing.T) {
-	set := provider.Set{Anime: newSite("anime", nil), Films: provider.Films{
+	set := provider.Set{Anime: newSite("anime", nil), Films: provider.NewFilms(
 		&filmSite{id: "films", films: []fakeFilm{{slug: "1", name: "Шрек (2001)", year: 2001}}},
-	}}
+	)}
 	for _, tc := range []struct {
 		ref  string
 		film bool
@@ -124,7 +124,7 @@ func TestSetSearch(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.films.id = "films"
-			set := provider.Set{Anime: newSite("anime", tc.anime), Films: provider.Films{tc.films}}
+			set := provider.Set{Anime: newSite("anime", tc.anime), Films: provider.NewFilms(tc.films)}
 			page, err := set.Search(t.Context(), "q", 1)
 			if !errors.Is(err, tc.err) {
 				t.Fatalf("err = %v, очікував %v", err, tc.err)

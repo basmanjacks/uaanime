@@ -33,11 +33,18 @@ var rules = filmsite.Rules{
 
 func New(httpClient *http.Client) *filmsite.Client { return filmsite.New(httpClient, rules) }
 
-// Однойменні фільми сайт розрізняє хвостом: /movie-moana і /movie-moana/ab. У слазі
-// скісної риски бути не може, тому там вона «__» (в адресах сайту підкреслень немає).
-const tailMark = "__"
+// Слаг застосунку мусить починатися з числа (provider.ValidSlug), а сайт номерів не
+// має: /movie-shrek — це «0-shrek». Однойменні фільми сайт розрізняє хвостом
+// (/movie-moana/ab); скісної риски у слазі бути не може, тому там вона «__» —
+// підкреслень в адресах сайту немає.
+const (
+	slugMark = "0-"
+	tailMark = "__"
+)
 
-func pagePath(slug string) string { return "/" + strings.Replace(slug, tailMark, "/", 1) }
+func pagePath(slug string) string {
+	return "/movie-" + strings.Replace(strings.TrimPrefix(slug, slugMark), tailMark, "/", 1)
+}
 
 func searchPath(query string, page int) string {
 	if page > 1 {
@@ -51,10 +58,20 @@ func search(doc *goquery.Document) ([]filmsite.Card, bool, error) {
 	if rows.Length() == 0 && !strings.Contains(provider.CleanText(doc.Find(".grid__status").Text()), "не дав жодних результатів") {
 		return nil, false, filmsite.ErrNoCards()
 	}
-	return filmsite.Cards(rows, card), false, nil
+	films := rows.FilterFunction(func(_ int, row *goquery.Selection) bool { return !reSeries.MatchString(href(row)) })
+	cards := filmsite.Cards(films, card)
+	if len(cards) == 0 && films.Length() > 0 {
+		return nil, false, filmsite.ErrNoCards() // картки є, а адреси вже інакші
+	}
+	return cards, false, nil
 }
 
-var reFilm = regexp.MustCompile(`^/(movie-[A-Za-z0-9-]+)(?:/([a-z]+))?$`)
+var (
+	reFilm   = regexp.MustCompile(`^/movie-([A-Za-z0-9-]+)(?:/([a-z]+))?/?$`)
+	reSeries = regexp.MustCompile(`/season-\d+`)
+)
+
+func href(row *goquery.Selection) string { return row.Find("a").First().AttrOr("href", "") }
 
 // card:
 //
@@ -68,8 +85,8 @@ func card(row *goquery.Selection) filmsite.Card {
 		Year:   filmsite.Year(row.Find(".info__item--year").First().Text()),
 		Rating: filmsite.Rating(row.Find(".movie-mark").First().Text()),
 	}
-	if m := reFilm.FindStringSubmatch(row.Find("a").First().AttrOr("href", "")); m != nil {
-		c.Slug = m[1]
+	if m := reFilm.FindStringSubmatch(href(row)); m != nil {
+		c.Slug = slugMark + m[1]
 		if m[2] != "" {
 			c.Slug += tailMark + m[2]
 		}
@@ -78,6 +95,9 @@ func card(row *goquery.Selection) filmsite.Card {
 }
 
 func film(doc *goquery.Document) (filmsite.Page, error) {
+	if doc.Find(".player").Length() == 0 {
+		return filmsite.Page{}, filmsite.ErrNoPlayer()
+	}
 	poster := doc.Find(".serial__data .poster").First()
 	return filmsite.Page{
 		Title:    doc.Find("h1.title").First().Text(),

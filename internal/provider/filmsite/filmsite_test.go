@@ -2,7 +2,10 @@ package filmsite
 
 import (
 	"errors"
+	"strings"
 	"testing"
+
+	"github.com/PuerkitoBio/goquery"
 
 	"github.com/basmanjacks/uaanime/internal/errs"
 	"github.com/basmanjacks/uaanime/internal/provider"
@@ -48,6 +51,31 @@ func TestEmbedURL(t *testing.T) {
 		got, err := c.embedURL(raw)
 		if got != want || (want == "") != errors.Is(err, errs.ErrProvider) {
 			t.Errorf("embedURL(%q) = %q, %v", raw, got, err)
+		}
+	}
+}
+
+// Трейлер не можна видати за фільм, а зламану розмітку — за «фільму ще немає».
+func TestTabFrame(t *testing.T) {
+	const film, trailer = `<div class="b"><iframe src="film"></iframe></div>`, `<div class="b"><iframe src="trailer"></iframe></div>`
+	for _, tc := range []struct {
+		name, tabs, blocks, want string
+		broken                   bool
+	}{
+		{name: "обидві вкладки", tabs: "<i>Онлайн</i><i>Трейлер</i>", blocks: film + trailer, want: "film"},
+		{name: "трейлер першим", tabs: "<i>Трейлер</i><i>Онлайн</i>", blocks: trailer + film, want: "film"},
+		{name: "лише трейлер", tabs: "<i>Трейлер</i>", blocks: trailer},
+		{name: "блок фільму зник", tabs: "<i>Онлайн</i><i>Трейлер</i>", blocks: trailer, broken: true},
+		{name: "порожній блок", tabs: "<i>Онлайн</i>", blocks: `<div class="b"></div>`, broken: true},
+		{name: "вкладок немає", blocks: film, broken: true},
+	} {
+		doc, err := goquery.NewDocumentFromReader(strings.NewReader(tc.tabs + tc.blocks))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := TabFrame(doc.Find("i"), doc.Find(".b"), "Онлайн")
+		if got != tc.want || errors.Is(err, errs.ErrProvider) != tc.broken {
+			t.Errorf("%s: %q, %v", tc.name, got, err)
 		}
 	}
 }

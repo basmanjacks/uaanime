@@ -249,7 +249,7 @@ func (m *Model) showDownloadQuality(res *playback.Resolved, plan *download.Plan)
 
 func (m *Model) downloadQualityTitle(res *playback.Resolved) string {
 	title := fmt.Sprintf(i18n.TuiDlQualityTitle, m.episodeLabel(res.Ref, res.Episode))
-	if res.Source.Kind != "" && !m.isFilm(res.Ref) {
+	if res.Source.Kind != "" && (!m.isFilm(res.Ref) || res.Source.Kind == provider.KindSub) {
 		title += metaSep + i18n.KindShort(res.Source.Kind)
 	}
 	if res.Source.Studio != "" {

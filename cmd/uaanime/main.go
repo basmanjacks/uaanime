@@ -189,8 +189,8 @@ func fixtureTransport() httpx.MultiTransport {
 }
 
 // filmSites — сайти фільмів за важливістю: перші швидші й точніше називають фільм.
-func filmSites(client *http.Client) provider.Films {
-	return provider.Films{kinovezha.New(client), eneyida.New(client), kinotron.New(client), uaserial.New(client)}
+func filmSites(client *http.Client) *provider.Films {
+	return provider.NewFilms(kinovezha.New(client), eneyida.New(client), kinotron.New(client), uaserial.New(client))
 }
 
 // detectPlayer і journalInterval — шви для тестів: наскрізні сценарії
@@ -779,7 +779,7 @@ func (a *app) doctorProviders(ctx context.Context) []doctorProviderInfo {
 		Search(ctx context.Context, query string, page int) (provider.Page, error)
 	}
 	sources := []source{a.provider.Anime}
-	for _, site := range a.provider.Films {
+	for _, site := range a.provider.Films.Sites() {
 		sources = append(sources, site)
 	}
 	checks := make([]error, len(sources))
@@ -904,7 +904,8 @@ func filmSite(id string) (site provider.FilmSite, slug string, ok bool) {
 
 // title-id: "<slug>" або "anitube:<slug>" — аніме, "<сайт фільмів>:<slug>" — фільм.
 // Слаг приходить з командного рядка, тому провайдер його валідує; невалідний
-// аргумент — помилка вжитку (код 2).
+// аргумент — помилка вжитку (код 2). Назва — з бібліотеки, якщо тайтл у ній є.
+// sync: читає Lib.
 func (a *app) refFromID(id string) (provider.TitleRef, bool) {
 	parse, slug := anitube.RefFromSlug, strings.TrimPrefix(id, a.provider.Anime.ID()+":")
 	if site, filmSlug, ok := filmSite(id); ok {
@@ -915,6 +916,9 @@ func (a *app) refFromID(id string) (provider.TitleRef, bool) {
 		fail(a.json, i18n.CodeUsage, fmt.Sprintf(i18n.MsgBadTitleID, id))
 		return provider.TitleRef{}, false
 	}
+	if t := a.lib.TitleByRef(ref); t != nil {
+		ref.Name = t.Name // за нею фільм знаходиться на іншому сайті, коли свій мовчить
+	}
 	return ref, true
 }
 
@@ -922,16 +926,11 @@ func titleID(r provider.TitleRef) string { return r.Provider + ":" + r.Slug }
 
 // namedRef дописує в ref назву тайтлу. Слаг із командного рядка її не несе, а
 // назва тече далі на диск (папка, ім'я файла, sidecar, marker) і в бібліотеку —
-// без неї headless-запуск лишав би скрізь слаг. Спершу бібліотека (без мережі),
-// потім сайт. Помилка іменування не фатальна:
+// без неї headless-запуск лишав би скрізь слаг. Назву з бібліотеки вже поставив
+// refFromID, решту знає сайт. Помилка іменування не фатальна:
 // краще папка зі слагом, ніж перерване завантаження чи перегляд.
-// sync: читає Lib.
 func (a *app) namedRef(ctx context.Context, ref provider.TitleRef) provider.TitleRef {
 	if ref.Name != "" {
-		return ref
-	}
-	if t := a.lib.TitleByRef(ref); t != nil && t.Name != "" {
-		ref.Name = t.Name
 		return ref
 	}
 	if name, err := a.provider.TitleName(ctx, ref); err == nil {
@@ -953,6 +952,9 @@ func (a *app) cmdSearch(ctx context.Context, q string, opt options) int {
 		return 1
 	}
 	if opt.json {
+		if page.Partial {
+			printJSONWarning(i18n.TuiSearchPartial)
+		}
 		// Порожня видача — це [], а не null: скрипти чекають на список.
 		return printJSON(append([]provider.TitleCard{}, page.Titles...))
 	}
@@ -967,6 +969,13 @@ func (a *app) cmdSearch(ctx context.Context, q string, opt options) int {
 		outf("%s\t%s\t%s\t%s\n", titleID(r.TitleRef), r.Name, cardYear(r), cardRating(r))
 	}
 	return 0
+}
+
+// printJSONWarning — попередження поруч з успішною відповіддю --json: рядок на
+// stderr, як і помилки, щоб stdout лишався самою відповіддю.
+func printJSONWarning(message string) {
+	line, _ := json.Marshal(map[string]map[string]string{"warning": {"code": "partial", "message": message}})
+	errln(string(line))
 }
 
 // Метадані картки — необов'язкові: відсутнє значення лишає колонку порожньою,

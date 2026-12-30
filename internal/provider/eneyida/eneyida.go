@@ -49,6 +49,10 @@ func film(doc *goquery.Document) (filmsite.Page, error) {
 	if filmsite.HasSection(genres, "series", "cartoon-series", "anime-series") {
 		return filmsite.Page{}, errs.ErrSeries
 	}
+	player, err := filmsite.TabFrame(doc.Find(".tabs_box .tabs_sel span"), doc.Find(".tabs_box .video_box"), "Онлайн")
+	if err != nil {
+		return filmsite.Page{}, err
+	}
 	header := doc.Find(".full_header-title").First()
 	return filmsite.Page{
 		Title:    header.Find("h1").First().Text(),
@@ -58,6 +62,6 @@ func film(doc *goquery.Document) (filmsite.Page, error) {
 		Genres:   filmsite.Texts(genres),
 		Poster:   header.Find("img").First().AttrOr("src", ""),
 		Sound:    filmsite.FieldText(list, "Звук:"),
-		Player:   filmsite.TabFrame(doc.Find(".tabs_box .tabs_sel span"), doc.Find(".tabs_box .video_box"), "Онлайн"),
+		Player:   player,
 	}, nil
 }

@@ -206,7 +206,7 @@ func TestSearchPartialEmptyKeepsWarning(t *testing.T) {
 // тією самою назвою фільму не ховає.
 func TestSearchNextPageSkipsShownFilms(t *testing.T) {
 	m := newTestModel(t)
-	m.eng.Provider = provider.Set{Films: provider.Films{kinovezha.New(nil), eneyida.New(nil)}}
+	m.eng.Provider = provider.Set{Films: provider.NewFilms(kinovezha.New(nil), eneyida.New(nil))}
 	card := func(site, slug, name string) provider.TitleCard {
 		return provider.TitleCard{TitleRef: provider.TitleRef{Provider: site, Slug: slug, Name: name}, Year: 2016}
 	}

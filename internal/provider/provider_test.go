@@ -46,15 +46,13 @@ func TestValidSlug(t *testing.T) {
 	valid := []string{
 		"4465-frren-scho-provodzhaye-v-ostannyu-put-1-sezon",
 		"1917-na_by-proti-titanv-ova",
-		"movie-shrek",
-		"movie-moana__ab",
 	}
 	for _, slug := range valid {
 		if !ValidSlug(slug) {
 			t.Errorf("ValidSlug(%q) = false, очікував true", slug)
 		}
 	}
-	invalid := []string{"", "../x", "4465-фрірен", "4465-a/b", "abc-def", "movie-", "xmovie-a", "movie-a/b", "4465-", "4465", "4465-a\n"}
+	invalid := []string{"", "../x", "4465-фрірен", "4465-a/b", "abc-def", "4465-", "4465", "4465-a\n"}
 	for _, slug := range invalid {
 		if ValidSlug(slug) {
 			t.Errorf("ValidSlug(%q) = true, очікував false", slug)

@@ -61,12 +61,83 @@ func TestResolveRescuesOnlyWhenNothingPlays(t *testing.T) {
 			if p.rescues != tc.rescues {
 				t.Errorf("довших пошуків %d, очікував %d", p.rescues, tc.rescues)
 			}
-			// Знайдене запам'ятовано: повтор уже не питає мертвих і не шукає знову.
+			// Знайдене запам'ятовано: повтор уже не шукає знову.
 			if tc.want != "" {
 				if _, err := engine.Resolve(t.Context(), ref, 1, nil); err != nil || p.rescues != tc.rescues {
 					t.Errorf("повтор: %v, довших пошуків %d", err, p.rescues)
 				}
 			}
 		})
+	}
+}
+
+// Озвучення впало, швидко знайшлися лише субтитри: перш ніж їх грати, варто
+// пошукати довше. А хто саби й хотів, той не чекає.
+func TestResolveSearchesLongerBeforeSubs(t *testing.T) {
+	const dead, subs, voiced = "https://dead.invalid/1", "https://subs.invalid/1", "https://voiced.invalid/1"
+	host := func(handle string) stubExtractor {
+		return stubExtractor{handle: handle, streams: []extractor.Stream{{URL: "https://video.invalid/stream.m3u8"}}}
+	}
+	known := []provider.Source{
+		{Kind: provider.KindMulti, Embed: dead, Episode: 1},
+		{Kind: provider.KindSub, Embed: subs, Episode: 1},
+	}
+	for _, tc := range []struct {
+		name    string
+		more    []provider.Source
+		prefer  provider.Kind
+		want    string
+		rescues int
+	}{
+		{name: "озвучення є деінде", more: []provider.Source{{Kind: provider.KindMulti, Embed: voiced, Episode: 1}}, want: voiced, rescues: 1},
+		{name: "озвучення немає ніде", want: subs, rescues: 1},
+		{name: "людина хоче субтитри", prefer: provider.KindSub, want: subs},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &slowSpare{Stub: sourcesStub(known), more: tc.more}
+			engine := &Engine{
+				Provider: p, Lib: &library.Library{}, Prefs: library.Prefs{PreferKind: tc.prefer},
+				Extractors: []extractor.Extractor{stubExtractor{handle: dead, err: errs.ErrProvider}, host(subs), host(voiced)},
+			}
+			res, err := engine.Resolve(t.Context(), provider.TitleRef{Provider: "stub", Slug: "1-title"}, 1, nil)
+			if err != nil || res.Source.Embed != tc.want || p.rescues != tc.rescues {
+				t.Fatalf("Resolve = %+v, %v; довших пошуків %d", res, err, p.rescues)
+			}
+		})
+	}
+}
+
+// Явний вибір субтитрів, знайдених довшим пошуком, не викидає з memo озвучення.
+func TestRescueKeepsKnownSources(t *testing.T) {
+	const voiced, subs = "https://voiced.invalid/1", "https://subs.invalid/1"
+	stream := []extractor.Stream{{URL: "https://video.invalid/stream.m3u8"}}
+	p := &slowSpare{
+		Stub: sourcesStub([]provider.Source{{Kind: provider.KindMulti, Embed: voiced, Episode: 1}}),
+		more: []provider.Source{{Kind: provider.KindSub, Embed: subs, Episode: 1}},
+	}
+	engine := &Engine{Provider: p, Lib: &library.Library{}, Extractors: []extractor.Extractor{
+		stubExtractor{handle: voiced, streams: stream}, stubExtractor{handle: subs, streams: stream},
+	}}
+	ref := provider.TitleRef{Provider: "stub", Slug: "1-title"}
+	res, err := engine.ResolveWith(t.Context(), ref, 1, Hints{Release: provider.Release{Kind: provider.KindSub}}, nil)
+	if err != nil || res.Source.Embed != subs {
+		t.Fatalf("субтитри: %+v, %v", res, err)
+	}
+	if res, err = engine.Resolve(t.Context(), ref, 1, nil); err != nil || res.Source.Embed != voiced {
+		t.Fatalf("автоматичний вибір: %+v, %v", res, err)
+	}
+}
+
+// Плеєра свого сайту ніхто не вміє: вибір якості теж мусить дочекатися запасного.
+func TestReleaseChoicesRescue(t *testing.T) {
+	const live = "https://live.invalid/1"
+	p := &slowSpare{
+		Stub: sourcesStub([]provider.Source{{Kind: provider.KindMulti, Embed: "https://unknown.invalid/1", Episode: 1}}),
+		more: []provider.Source{{Kind: provider.KindMulti, Embed: live, Episode: 1}},
+	}
+	engine := &Engine{Provider: p, Lib: &library.Library{}, Extractors: []extractor.Extractor{stubExtractor{handle: live}}}
+	choices, err := engine.ReleaseChoices(t.Context(), provider.TitleRef{Provider: "stub", Slug: "1-title"}, 1)
+	if err != nil || len(choices) != 1 {
+		t.Fatalf("ReleaseChoices = %+v, %v", choices, err)
 	}
 }

@@ -197,6 +197,15 @@ func TestFilmFallsBackToOtherSites(t *testing.T) {
 	}
 	ft.failHost("kinovezha.tv", fault{err: errs.ErrOffline})
 	mustContain(t, "без сайту", played(), "ashdi.vip")
+	for _, args := range [][]string{
+		{"resolve", filmID, "--json"},
+		{"episodes", filmID, "--fresh", "--json"},
+		{"info", filmID, "--json"},
+		{"download", filmID, "--dry-run", "--json"},
+	} {
+		code, out, errOut := runCLI(t, args...)
+		mustExit(t, 0, code, out, errOut)
+	}
 	ft.failHost("ashdi.vip", fault{status: http.StatusNotFound})
 	mustContain(t, "без сайту і двох хостів", played(), "hdvbua.pro")
 }
@@ -209,7 +218,22 @@ func TestSearchFilmsWarnsAboutDeadSite(t *testing.T) {
 	mustExit(t, 0, code, out, errOut)
 	mustContain(t, "stdout", out, "kinotron:364-sam-udoma-1990a")
 	mustContain(t, "stderr", errOut, i18n.TuiSearchPartial)
-	if strings.Contains(out, "uaserial:movie-sam-udoma-1-odyn-vdoma4") {
+	if strings.Contains(out, "uaserial:0-sam-udoma-1-odyn-vdoma4") {
 		t.Errorf("той самий фільм двічі:\n%s", out)
+	}
+}
+
+// Скрипт теж мусить знати, що видача неповна, а stdout лишається списком.
+func TestSearchFilmsJSONWarnsAboutDeadSite(t *testing.T) {
+	_, ft, _ := journeyEnv(t)
+	ft.failHost("kinovezha.tv", fault{err: errs.ErrOffline})
+	code, out, errOut := runCLI(t, "search", "щщщщйцу", "--films", "--json")
+	mustExit(t, 0, code, out, errOut)
+	var cards []provider.TitleCard
+	mustJSON(t, out, &cards)
+	var warning struct{ Warning struct{ Code string } }
+	mustJSON(t, errOut, &warning)
+	if len(cards) != 0 || warning.Warning.Code != "partial" {
+		t.Fatalf("stdout %q, stderr %q", out, errOut)
 	}
 }

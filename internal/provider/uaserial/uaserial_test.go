@@ -1,12 +1,14 @@
 package uaserial
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/PuerkitoBio/goquery"
 
+	"github.com/basmanjacks/uaanime/internal/errs"
 	"github.com/basmanjacks/uaanime/internal/provider"
 	"github.com/basmanjacks/uaanime/internal/providertest"
 )
@@ -30,8 +32,8 @@ func TestContract(t *testing.T) {
 // Однойменні фільми різняться хвостом адреси, а серіалів у видачі бути не може.
 func TestCardSlug(t *testing.T) {
 	for href, want := range map[string]string{
-		"/movie-shrek":              "movie-shrek",
-		"/movie-moana/ab":           "movie-moana__ab",
+		"/movie-shrek":              "0-shrek",
+		"/movie-moana/ab":           "0-moana__ab",
 		"/squid-game/season-1-aa":   "",
 		"https://evil.test/movie-x": "",
 		"/movie-x/../../etc":        "",
@@ -46,6 +48,21 @@ func TestCardSlug(t *testing.T) {
 		}
 		if got != "" && pagePath(got) != href {
 			t.Errorf("%s: слаг веде на %s", href, pagePath(got))
+		}
+	}
+}
+
+// Серіали — законна порожнеча, а картки з незнайомими адресами — зламана розмітка.
+func TestSearchUnknownAddresses(t *testing.T) {
+	for href, broken := range map[string]bool{"/squid-game/season-1-aa": false, "/film-shrek": true} {
+		doc, err := goquery.NewDocumentFromReader(strings.NewReader(
+			`<div class="item"><a href="` + href + `"></a><div class="item__data"><div class="name">Назва</div></div></div>`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cards, _, err := search(doc)
+		if len(cards) != 0 || errors.Is(err, errs.ErrProvider) != broken {
+			t.Errorf("%s: %+v, %v", href, cards, err)
 		}
 	}
 }

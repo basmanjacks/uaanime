@@ -47,7 +47,10 @@ func card(row *goquery.Selection) filmsite.Card {
 
 func film(doc *goquery.Document) (filmsite.Page, error) {
 	list := doc.Find("ul.flist")
-	player := filmsite.TabFrame(doc.Find(".fctrl .tabs-sel span"), doc.Find(".fplayer .video-box"), "Онлайн")
+	player, err := filmsite.TabFrame(doc.Find(".fctrl .tabs-sel span"), doc.Find(".fplayer .video-box"), "Онлайн")
+	if err != nil {
+		return filmsite.Page{}, err
+	}
 	if strings.Contains(player, "/serial/") {
 		return filmsite.Page{}, errs.ErrSeries
 	}

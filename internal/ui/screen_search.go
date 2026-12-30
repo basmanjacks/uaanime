@@ -127,7 +127,7 @@ func (m *Model) applySearchPage(msg searchDoneMsg) tea.Cmd {
 func (m *Model) appendCards(cards []provider.TitleCard) {
 	isAnime := func(c provider.TitleCard) bool { return !m.isFilm(c.TitleRef) }
 	shown := slices.DeleteFunc(slices.Clone(m.cards), isAnime)
-	films := provider.MergeFilms(shown, slices.DeleteFunc(slices.Clone(cards), isAnime))[len(shown):]
+	films := provider.UnseenFilms(shown, slices.DeleteFunc(slices.Clone(cards), isAnime))
 	anime := slices.DeleteFunc(slices.Clone(cards), func(c provider.TitleCard) bool { return !isAnime(c) })
 	m.cards = slices.Concat(m.cards, anime, films)
 }
