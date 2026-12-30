@@ -191,7 +191,8 @@ uaanime version [--json]     # або uaanime --version
 `stream_expired`, `stalled`, `download_busy`, `store_busy`, `playing`, `file_damaged`. Сирий HTTP-код — лише в `message` під `--debug`.
 
 `search --json` друкує `[]` з кодом 0, лише коли сайт прочитав запит і нічого не знайшов.
-Якщо пошук не працює, код виходу 1 і `reason: "search_down"`. `doctor --json` тоді показує
+Якщо пошук не працює, код виходу 1 і `reason: "search_down"`. Виняток — запити, коротші
+за три літери чи цифри: для них поломку не розпізнати, тож може прийти й `[]`. `doctor --json` тоді показує
 для сайту `alive: false` і той самий `reason`: `alive` означає, що працює саме пошук.
 
 `message` — той самий текст, що без `--json`. Коди: `offline` (немає мережі), `provider`
