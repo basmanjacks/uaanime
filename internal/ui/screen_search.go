@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"slices"
+
 	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
 
@@ -95,7 +97,9 @@ func (m *Model) applySearchPage(msg searchDoneMsg) tea.Cmd {
 		if len(m.cards) == 0 {
 			m.hasMore = false
 			m.setDelegate(false)
-			m.setStatus(statusInfo, i18n.TuiNothingFound)
+			if !msg.partial { // інакше фільм може бути саме на сайті, що мовчить
+				m.setStatus(statusInfo, i18n.TuiNothingFound)
+			}
 			// Запит без результатів не запам'ятовуємо: повторювати його немає сенсу.
 			rows := m.recentRows()
 			return m.setItems(rows, firstRow(rows))
@@ -106,7 +110,7 @@ func (m *Model) applySearchPage(msg searchDoneMsg) tea.Cmd {
 	}
 
 	first := len(m.cards)
-	m.cards = append(m.cards, msg.cards...)
+	m.appendCards(msg.cards)
 	m.page, m.hasMore = msg.page, msg.hasMore
 	m.setDelegate(true)
 	cursor := first
@@ -116,4 +120,14 @@ func (m *Model) applySearchPage(msg searchDoneMsg) tea.Cmd {
 		cursor = m.list.Index()
 	}
 	return m.setItems(m.searchRows(), cursor)
+}
+
+// appendCards дописує наступну сторінку. Сайти фільмів гортаються нарізно, тож
+// фільм, показаний із першої сторінки одного, може бути на другій іншого.
+func (m *Model) appendCards(cards []provider.TitleCard) {
+	isAnime := func(c provider.TitleCard) bool { return !m.isFilm(c.TitleRef) }
+	shown := slices.DeleteFunc(slices.Clone(m.cards), isAnime)
+	films := provider.MergeFilms(shown, slices.DeleteFunc(slices.Clone(cards), isAnime))[len(shown):]
+	anime := slices.DeleteFunc(slices.Clone(cards), func(c provider.TitleCard) bool { return !isAnime(c) })
+	m.cards = slices.Concat(m.cards, anime, films)
 }

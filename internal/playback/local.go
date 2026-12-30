@@ -54,7 +54,7 @@ func (e *Engine) preferredLocal(ref provider.TitleRef, ep int, h Hints, title do
 	known := append([]provider.Source(nil), sources...)
 	memo, hasFreshEvidence := e.cachedSources(ref, ep)
 	known = append(known, memo...)
-	// Фільм має один варіант на сайті: збережений файл — саме він, і йти в
+	// Збережений файл фільму — саме він, хоч би з якого сайту взявся, і йти в
 	// мережу по підтвердження не треба (інакше фільм із диска не грав би офлайн).
 	hasFreshEvidence = hasFreshEvidence || h.Film
 	if e.Store != nil {

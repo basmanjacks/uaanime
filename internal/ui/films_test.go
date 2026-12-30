@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,8 @@ import (
 	"github.com/basmanjacks/uaanime/internal/player"
 	"github.com/basmanjacks/uaanime/internal/playertest"
 	"github.com/basmanjacks/uaanime/internal/provider"
+	"github.com/basmanjacks/uaanime/internal/provider/eneyida"
+	"github.com/basmanjacks/uaanime/internal/provider/kinovezha"
 	"github.com/basmanjacks/uaanime/internal/providertest"
 )
 
@@ -186,6 +189,37 @@ func TestSearchPartialWarns(t *testing.T) {
 	}
 	if len(homeItems(t, m)) != 2 {
 		t.Fatal("знайдене зникло")
+	}
+}
+
+// Порожньо, але сайт мовчав: «нічого не знайдено» збрехало б.
+func TestSearchPartialEmptyKeepsWarning(t *testing.T) {
+	m := openTestSearch(t, newTestModel(t))
+	m, req := launchTestSearch(t, m, "шрек")
+	m, _ = updateTestModel(t, m, searchDoneMsg{req: req, page: 1, partial: true})
+	if m.status != i18n.TuiSearchPartial || m.statusKind != statusWarning {
+		t.Fatalf("статус = %q (%d)", m.status, m.statusKind)
+	}
+}
+
+// Наступна сторінка не повторює фільм, уже показаний з іншого сайту, а аніме з
+// тією самою назвою фільму не ховає.
+func TestSearchNextPageSkipsShownFilms(t *testing.T) {
+	m := newTestModel(t)
+	m.eng.Provider = provider.Set{Films: provider.Films{kinovezha.New(nil), eneyida.New(nil)}}
+	card := func(site, slug, name string) provider.TitleCard {
+		return provider.TitleCard{TitleRef: provider.TitleRef{Provider: site, Slug: slug, Name: name}, Year: 2016}
+	}
+	m.cards = []provider.TitleCard{card("anitube", "1-a", "Моана"), card("kinovezha", "1-b", "Шрек (2016)")}
+	m.appendCards([]provider.TitleCard{
+		card("anitube", "2-a", "Інше"), card("eneyida", "2-b", "Шрек (2016)"), card("eneyida", "2-c", "Моана (2016)"),
+	})
+	var got []string
+	for _, c := range m.cards {
+		got = append(got, c.Slug)
+	}
+	if want := []string{"1-a", "1-b", "2-a", "2-c"}; !slices.Equal(got, want) {
+		t.Fatalf("картки %v, очікував %v", got, want)
 	}
 }
 

@@ -26,6 +26,7 @@ import (
 	"github.com/basmanjacks/uaanime/internal/errs"
 	"github.com/basmanjacks/uaanime/internal/extractor"
 	"github.com/basmanjacks/uaanime/internal/extractor/ashdi"
+	"github.com/basmanjacks/uaanime/internal/extractor/hdvbua"
 	"github.com/basmanjacks/uaanime/internal/extractor/moonanime"
 	"github.com/basmanjacks/uaanime/internal/extractor/tortuga"
 	"github.com/basmanjacks/uaanime/internal/httpx"
@@ -35,7 +36,10 @@ import (
 	"github.com/basmanjacks/uaanime/internal/player"
 	"github.com/basmanjacks/uaanime/internal/provider"
 	"github.com/basmanjacks/uaanime/internal/provider/anitube"
+	"github.com/basmanjacks/uaanime/internal/provider/eneyida"
+	"github.com/basmanjacks/uaanime/internal/provider/kinotron"
 	"github.com/basmanjacks/uaanime/internal/provider/kinovezha"
+	"github.com/basmanjacks/uaanime/internal/provider/uaserial"
 	"github.com/basmanjacks/uaanime/internal/store"
 	"github.com/basmanjacks/uaanime/internal/ui"
 )
@@ -174,10 +178,19 @@ func fixtureTransport() httpx.MultiTransport {
 	return httpx.MultiTransport{
 		anitube.FixtureTransport("internal/provider/anitube/testdata"),
 		kinovezha.FixtureTransport("internal/provider/kinovezha/testdata"),
+		eneyida.FixtureTransport("internal/provider/eneyida/testdata"),
+		kinotron.FixtureTransport("internal/provider/kinotron/testdata"),
+		uaserial.FixtureTransport("internal/provider/uaserial/testdata"),
+		hdvbua.FixtureTransport("internal/extractor/hdvbua/testdata"),
 		ashdi.FixtureTransport("internal/extractor/ashdi/testdata"),
 		tortuga.FixtureTransport("internal/extractor/tortuga/testdata"),
 		moonanime.FixtureTransport("internal/extractor/moonanime/testdata"),
 	}
+}
+
+// filmSites — сайти фільмів за важливістю: перші швидші й точніше називають фільм.
+func filmSites(client *http.Client) provider.Films {
+	return provider.Films{kinovezha.New(client), eneyida.New(client), kinotron.New(client), uaserial.New(client)}
 }
 
 // detectPlayer і journalInterval — шви для тестів: наскрізні сценарії
@@ -236,8 +249,8 @@ func newAppWith(rt http.RoundTripper, readOnly bool) (*app, error) {
 		}
 	}
 	a := &app{
-		provider:   provider.Set{Anime: anitube.New(client), Films: kinovezha.New(client)},
-		extractors: []extractor.Extractor{ashdi.New(client), tortuga.New(client), moonanime.New(client)},
+		provider:   provider.Set{Anime: anitube.New(client), Films: filmSites(client)},
+		extractors: []extractor.Extractor{ashdi.New(client), hdvbua.New(client), tortuga.New(client), moonanime.New(client)},
 		store:      st,
 		lib:        lib,
 		cfg:        cfg,
@@ -531,8 +544,10 @@ func run(args []string) (code int) {
 
 	cmd, ok := commands[positional[0]]
 	// Серія у фільму одна, тож її номер можна не писати.
-	if cmd.minArgs == 3 && len(positional) == 2 && isFilmID(positional[1]) {
-		positional = append(positional, "1")
+	if cmd.minArgs == 3 && len(positional) == 2 {
+		if _, _, film := filmSite(positional[1]); film {
+			positional = append(positional, "1")
+		}
 	}
 	if !ok || len(positional) < cmd.minArgs || (cmd.maxArgs > 0 && len(positional) > cmd.maxArgs) {
 		return usageError(opt.json)
@@ -754,11 +769,19 @@ type doctorProviderInfo struct {
 	Message string     `json:"message,omitempty"`
 }
 
-// doctorProviders питає обидва сайти одночасно: один мертвий не затримує другого.
+// doctorProviders питає всі сайти одночасно: один мертвий не затримує решти.
 func (a *app) doctorProviders(ctx context.Context) []doctorProviderInfo {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	sources := []provider.Provider{a.provider.Anime, a.provider.Films}
+	type source interface {
+		ID() string
+		Name() string
+		Search(ctx context.Context, query string, page int) (provider.Page, error)
+	}
+	sources := []source{a.provider.Anime}
+	for _, site := range a.provider.Films {
+		sources = append(sources, site)
+	}
 	checks := make([]error, len(sources))
 	var wg sync.WaitGroup
 	for i, p := range sources {
@@ -872,18 +895,22 @@ func parseEpisodeRange(s string, jsonOut bool) (int, int, bool) {
 	return first, last, true
 }
 
-// isFilmID — title-id фільму: «kinovezha:<слаг>».
-func isFilmID(id string) bool { return strings.HasPrefix(id, kinovezha.ID+":") }
+// filmSite — сайт із title-id фільму «<сайт>:<слаг>».
+func filmSite(id string) (site provider.FilmSite, slug string, ok bool) {
+	siteID, slug, _ := strings.Cut(id, ":")
+	site, ok = filmSites(nil).Site(siteID)
+	return site, slug, ok
+}
 
-// title-id: "<slug>" або "anitube:<slug>" — аніме, "kinovezha:<slug>" — фільм.
+// title-id: "<slug>" або "anitube:<slug>" — аніме, "<сайт фільмів>:<slug>" — фільм.
 // Слаг приходить з командного рядка, тому провайдер його валідує; невалідний
 // аргумент — помилка вжитку (код 2).
 func (a *app) refFromID(id string) (provider.TitleRef, bool) {
-	parse, prefix := anitube.RefFromSlug, a.provider.Anime.ID()+":"
-	if isFilmID(id) {
-		parse, prefix = kinovezha.RefFromSlug, kinovezha.ID+":"
+	parse, slug := anitube.RefFromSlug, strings.TrimPrefix(id, a.provider.Anime.ID()+":")
+	if site, filmSlug, ok := filmSite(id); ok {
+		parse, slug = site.RefFromSlug, filmSlug
 	}
-	ref, err := parse(strings.TrimPrefix(id, prefix))
+	ref, err := parse(slug)
 	if err != nil {
 		fail(a.json, i18n.CodeUsage, fmt.Sprintf(i18n.MsgBadTitleID, id))
 		return provider.TitleRef{}, false
@@ -916,7 +943,7 @@ func (a *app) namedRef(ctx context.Context, ref provider.TitleRef) provider.Titl
 // cmdSearch шукає в одному джерелі: аніме, а з --films — фільми. Спільний список,
 // як у TUI, зламав би скрипти, що чекають від search лише аніме.
 func (a *app) cmdSearch(ctx context.Context, q string, opt options) int {
-	source := a.provider.Anime
+	var source provider.Provider = a.provider.Anime
 	if opt.films {
 		source = a.provider.Films
 	}
@@ -928,6 +955,9 @@ func (a *app) cmdSearch(ctx context.Context, q string, opt options) int {
 	if opt.json {
 		// Порожня видача — це [], а не null: скрипти чекають на список.
 		return printJSON(append([]provider.TitleCard{}, page.Titles...))
+	}
+	if page.Partial {
+		errln(i18n.TuiSearchPartial)
 	}
 	if len(page.Titles) == 0 {
 		outln(i18n.MsgNothingFound)

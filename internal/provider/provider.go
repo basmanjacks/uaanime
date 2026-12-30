@@ -46,6 +46,9 @@ func (r TitleRef) Same(o TitleRef) bool {
 // (ідентичність), решта полів — метадані для відображення; вони НЕ персистяться.
 type TitleCard struct {
 	TitleRef
+	// OriginalName — за нею той самий фільм упізнається на різних сайтах; у аніме порожня.
+	OriginalName string `json:"original_name,omitempty"`
+
 	Year     int      `json:"year,omitempty"`
 	Episodes string   `json:"episodes,omitempty"`
 	EpAired  int      `json:"episodes_aired,omitempty"`
@@ -144,6 +147,12 @@ type Informer interface {
 // EpisodesFromSources(TitleSources(ref)) дорівнює Episodes(ref).
 type TitleSourcer interface {
 	TitleSources(ctx context.Context, ref TitleRef) ([]Source, error)
+}
+
+// Rescuer — провайдер, що може пошукати відео ще й деінде, довше за звичайний
+// запит. Опційний: рушій просить про це, лише коли жодне з Sources не заграло.
+type Rescuer interface {
+	Rescue(ctx context.Context, ref TitleRef) ([]Source, error)
 }
 
 // EpisodesFromSources групує джерела в серії: по одному релізу на пару
@@ -318,9 +327,10 @@ func SameHostURL(base *url.URL, raw string) *url.URL {
 	return link
 }
 
-// reValidSlug — DLE-слаг: числовий id новини, дефіс, ascii-слово. Той самий
-// шаблон валідує CLI-аргумент, кеш і library.json, тому живе тут, а не в провайдері.
-var reValidSlug = regexp.MustCompile(`^\d+-[A-Za-z0-9_-]+$`)
+// reValidSlug — DLE-слаг (числовий id новини, дефіс, ascii-слово) або «movie-слово»
+// сайту, що номерів не має. Той самий шаблон валідує CLI-аргумент, кеш і
+// library.json, тому живе тут, а не в провайдері.
+var reValidSlug = regexp.MustCompile(`^(?:\d+|movie)-[A-Za-z0-9_-]+$`)
 
 func ValidSlug(slug string) bool { return reValidSlug.MatchString(slug) }
 
@@ -339,6 +349,7 @@ func ValidKind(k Kind) bool {
 // Search/Catalog несуть його для --json, а відтворення будує URL зі слага.
 func CleanCard(c TitleCard) (TitleCard, bool) {
 	c.Name = CleanText(c.Name)
+	c.OriginalName = CleanText(c.OriginalName)
 	c.Episodes = CleanText(c.Episodes)
 	c.Genres = cleanStrings(c.Genres)
 	c.Studios = cleanStrings(c.Studios)

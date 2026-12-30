@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -170,7 +171,6 @@ func (e *Engine) playable(sources []provider.Source) []provider.Source {
 // sources — memo списку джерел серії (async-safe: мережа плюс власний м'ютекс).
 // Кеш віддається, лише якщо він свіжий і справді містить потрібну серію.
 func (e *Engine) sources(ctx context.Context, ref provider.TitleRef, ep int) ([]provider.Source, error) {
-	key := sourceKey{Provider: ref.Provider, Slug: ref.Slug, Episode: ep}
 	if cached, ok := e.cachedSources(ref, ep); ok {
 		return cached, nil
 	}
@@ -179,13 +179,44 @@ func (e *Engine) sources(ctx context.Context, ref provider.TitleRef, ep int) ([]
 	if err != nil {
 		return nil, err
 	}
+	e.rememberSources(ref, ep, sources)
+	return sources, nil
+}
+
+func (e *Engine) rememberSources(ref provider.TitleRef, ep int, sources []provider.Source) {
 	e.sourcesMu.Lock()
+	defer e.sourcesMu.Unlock()
 	if e.sourcesCache == nil {
 		e.sourcesCache = make(map[sourceKey]sourcesEntry)
 	}
-	e.sourcesCache[key] = sourcesEntry{at: time.Now(), sources: sources}
-	e.sourcesMu.Unlock()
-	return sources, nil
+	e.sourcesCache[sourceKey{Provider: ref.Provider, Slug: ref.Slug, Episode: ep}] = sourcesEntry{at: time.Now(), sources: sources}
+}
+
+// withRescue повторює невдалий try із джерелами, які провайдер знайшов деінде
+// (provider.Rescuer). У memo лишаються тільки вони: решта щойно не заграла. Якщо
+// й вони не допомогли, повертається перша помилка. async-safe.
+func withRescue[T any](ctx context.Context, e *Engine, ref provider.TitleRef, ep int, try func() (T, error)) (T, error) {
+	got, err := try()
+	rescuer, ok := e.Provider.(provider.Rescuer)
+	if err == nil || !ok {
+		return got, err
+	}
+	known, ok := e.cachedSources(ref, ep)
+	if !ok {
+		return got, err // джерел не дала й сама сторінка: там запасні вже шукали
+	}
+	more, rescueErr := rescuer.Rescue(ctx, ref)
+	more = slices.DeleteFunc(more, func(s provider.Source) bool {
+		return slices.ContainsFunc(known, func(k provider.Source) bool { return k.Embed == s.Embed })
+	})
+	if rescueErr != nil || len(more) == 0 {
+		return got, err
+	}
+	e.rememberSources(ref, ep, more)
+	if again, againErr := try(); againErr == nil {
+		return again, nil
+	}
+	return got, err
 }
 
 // PrimeSources заповнює memo джерел усіх серій тайтлу одним запитом до
@@ -305,7 +336,8 @@ type Hints struct {
 	Prefs library.Prefs
 	// DownloadDir — знімок Engine.DirFor(ref) з тієї ж причини, що й Prefs.
 	DownloadDir string
-	// Film — у тайтлу одна серія й один варіант перегляду (див. provider.IsFilm).
+	// Film — у тайтлу одна серія, а джерела з різних сайтів — той самий фільм
+	// (див. provider.IsFilm).
 	Film bool
 	// NoLocal — не заглядати на диск. Нуль означає «локальний файл дозволено»,
 	// бо це поведінка за замовчуванням для всіх, хто грає. true ставить лише
@@ -366,19 +398,29 @@ func (e *Engine) Resolve(ctx context.Context, ref provider.TitleRef, ep int, onE
 // ResolveWith — та сама вибірка, але з уже знятими підказками: мережа й
 // екстрактори, жодного звертання до Lib. async-safe.
 func (e *Engine) ResolveWith(ctx context.Context, ref provider.TitleRef, ep int, h Hints, onEvent func(Event)) (*Resolved, error) {
+	if h.LocalPath != "" {
+		return resolveLocal(ref, ep, h)
+	}
+	return withRescue(ctx, e, ref, ep, func() (*Resolved, error) { return e.resolveOnce(ctx, ref, ep, h, onEvent) })
+}
+
+// resolveLocal — саме той файл, який обрала людина (h.LocalPath).
+func resolveLocal(ref provider.TitleRef, ep int, h Hints) (*Resolved, error) {
+	title := savedEpisode(ref, h)
+	for _, f := range title.Files[ep] {
+		if f.Path == h.LocalPath {
+			res := resolvedFile(ref, ep, h, title.Ref.Name, f)
+			res.ExplicitLocal = true
+			res.Pin = library.Pin{Studio: f.Studio, Kind: f.Kind}
+			return res, nil
+		}
+	}
+	return nil, fmt.Errorf("локальний файл серії %d: %w", ep, errs.ErrSavedFileMissing)
+}
+
+func (e *Engine) resolveOnce(ctx context.Context, ref provider.TitleRef, ep int, h Hints, onEvent func(Event)) (*Resolved, error) {
 	title := savedEpisode(ref, h)
 	files := title.Files[ep]
-	if h.LocalPath != "" {
-		for _, f := range files {
-			if f.Path == h.LocalPath {
-				res := resolvedFile(ref, ep, h, title.Ref.Name, f)
-				res.ExplicitLocal = true
-				res.Pin = library.Pin{Studio: f.Studio, Kind: f.Kind}
-				return res, nil
-			}
-		}
-		return nil, fmt.Errorf("локальний файл серії %d: %w", ep, errs.ErrSavedFileMissing)
-	}
 	// Явний фільтр не віддається короткому локальному шляху: той обирає за
 	// перевагами, а не за фільтром.
 	if h.Filter.IsZero() {
@@ -520,6 +562,10 @@ func (e *Engine) ResolveAll(ctx context.Context, ref provider.TitleRef, ep int) 
 // prefs потрібні лише правилу «--studio без --kind не дає субтитрів, поки є
 // озвучення». async-safe.
 func (e *Engine) ResolveAllFiltered(ctx context.Context, ref provider.TitleRef, ep int, f ReleaseFilter, prefs library.Prefs) ([]Candidate, error) {
+	return withRescue(ctx, e, ref, ep, func() ([]Candidate, error) { return e.resolveAllOnce(ctx, ref, ep, f, prefs) })
+}
+
+func (e *Engine) resolveAllOnce(ctx context.Context, ref provider.TitleRef, ep int, f ReleaseFilter, prefs library.Prefs) ([]Candidate, error) {
 	sources, err := e.sources(ctx, ref, ep)
 	if err != nil {
 		return nil, err

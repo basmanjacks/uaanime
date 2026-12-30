@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,11 +10,14 @@ import (
 	"testing"
 
 	"github.com/basmanjacks/uaanime/internal/downloadtest"
+	"github.com/basmanjacks/uaanime/internal/errs"
 	"github.com/basmanjacks/uaanime/internal/i18n"
+	"github.com/basmanjacks/uaanime/internal/player"
+	"github.com/basmanjacks/uaanime/internal/playertest"
 	"github.com/basmanjacks/uaanime/internal/provider"
 )
 
-// Фільми наскрізь: справжні провайдер kinovezha, екстрактор, завантажувач і
+// Фільми наскрізь: справжні сайти, екстрактори, завантажувач і
 // CLI-вивід; підставний лише відеохост.
 
 const (
@@ -148,7 +152,7 @@ func TestSeriesIsUnsupported(t *testing.T) {
 	}
 }
 
-// doctor показує обидва сайти й обидві папки, папок не створюючи.
+// doctor показує всі сайти й обидві папки, папок не створюючи.
 func TestDoctorFilms(t *testing.T) {
 	_, films := filmsEnv(t)
 	code, out, errOut := runCLI(t, "doctor", "--json")
@@ -158,12 +162,54 @@ func TestDoctorFilms(t *testing.T) {
 	if rep.Films.Dir != films || !rep.Films.Writable {
 		t.Errorf("films = %+v", rep.Films)
 	}
-	if len(rep.Providers) != 2 || rep.Providers[0].ID != "anitube" || rep.Providers[1].ID != "kinovezha" {
-		t.Fatalf("providers = %+v", rep.Providers)
-	}
+	var ids []string
 	for _, p := range rep.Providers {
+		ids = append(ids, p.ID)
 		if !p.Alive || p.LastOK == nil {
 			t.Errorf("%s: %+v", p.ID, p)
 		}
+	}
+	if want := []string{"anitube", "kinovezha", "eneyida", "kinotron", "uaserial"}; !slices.Equal(ids, want) {
+		t.Errorf("providers = %v, очікував %v", ids, want)
+	}
+}
+
+// Зламався відеохост, а потім і весь сайт: той самий фільм грає з іншого, хоч
+// відкривали його з kinovezha.
+func TestFilmFallsBackToOtherSites(t *testing.T) {
+	_, ft, fp := journeyEnv(t, playertest.NewSession(player.EndQuit, []float64{30}, []float64{6170}))
+	played := func() string {
+		t.Helper()
+		code, out, errOut := runCLI(t, "play", filmID, "--dry-run")
+		mustExit(t, 0, code, out, errOut)
+		return lastLine(out)
+	}
+	mustContain(t, "усе справне", played(), "tortuga.tw")
+
+	ft.failHost("tortuga.tw", fault{status: http.StatusInternalServerError})
+	mustContain(t, "без відеохоста", played(), "ashdi.vip")
+
+	// Назву й рік, за якими фільм шукають деінде, пам'ятає бібліотека.
+	code, out, errOut := runCLI(t, "play", filmID)
+	mustExit(t, 0, code, out, errOut)
+	if len(fp.Starts()) != 1 {
+		t.Fatalf("запусків %d", len(fp.Starts()))
+	}
+	ft.failHost("kinovezha.tv", fault{err: errs.ErrOffline})
+	mustContain(t, "без сайту", played(), "ashdi.vip")
+	ft.failHost("ashdi.vip", fault{status: http.StatusNotFound})
+	mustContain(t, "без сайту і двох хостів", played(), "hdvbua.pro")
+}
+
+// Один сайт мовчить: решта показана, а людина знає, що список неповний.
+func TestSearchFilmsWarnsAboutDeadSite(t *testing.T) {
+	_, ft, _ := journeyEnv(t)
+	ft.failHost("kinovezha.tv", fault{err: errs.ErrOffline})
+	code, out, errOut := runCLI(t, "search", "Сам удома", "--films")
+	mustExit(t, 0, code, out, errOut)
+	mustContain(t, "stdout", out, "kinotron:364-sam-udoma-1990a")
+	mustContain(t, "stderr", errOut, i18n.TuiSearchPartial)
+	if strings.Contains(out, "uaserial:movie-sam-udoma-1-odyn-vdoma4") {
+		t.Errorf("той самий фільм двічі:\n%s", out)
 	}
 }

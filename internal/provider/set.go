@@ -1,9 +1,9 @@
 package provider
 
 import (
+	"cmp"
 	"context"
 	"sync"
-	"time"
 )
 
 // Full — провайдер з усіма опційними можливостями. Саме такі складаються в Set:
@@ -15,19 +15,19 @@ type Full interface {
 	TitleSourcer
 }
 
-// filmsSearchTimeout — скільки спільний пошук чекає на фільми: повільний сайт
-// фільмів не має затримувати пошук аніме.
-const filmsSearchTimeout = 5 * time.Second
-
 // Set — аніме й фільми за одним контрактом. Пошук спільний, усе про конкретний
-// тайтл іде до того, чий це ref, а каталог та ідентичність — від аніме. Однакові
-// тайтли двох сайтів не зливаються: аніме й фільми майже не перетинаються.
+// тайтл іде до того, чий це ref, а каталог та ідентичність — від аніме. Аніме з
+// фільмами не зливаються: каталоги майже не перетинаються.
 type Set struct {
-	Anime, Films Full
+	Anime Full
+	Films Films
 }
 
 // IsFilm — чи веде ref на фільм: тайтл з однією серією без сезонів і новинок.
-func (s Set) IsFilm(ref TitleRef) bool { return ref.Provider == s.Films.ID() }
+func (s Set) IsFilm(ref TitleRef) bool {
+	_, ok := s.Films.Site(ref.Provider)
+	return ok
+}
 
 // IsFilm питає p, чи це фільм. Провайдер, який фільмів не має, про них і не знає,
 // тому можливість опційна, як Namer та Informer.
@@ -61,26 +61,19 @@ func (s Set) Search(ctx context.Context, q string, page int) (Page, error) {
 		filmsErr error
 		wg       sync.WaitGroup
 	)
-	wg.Go(func() {
-		ctx, cancel := context.WithTimeout(ctx, filmsSearchTimeout)
-		defer cancel()
-		films, filmsErr = s.Films.Search(ctx, q, page)
-	})
+	wg.Go(func() { films, filmsErr = s.Films.Search(ctx, q, page) })
 	anime, animeErr := s.Anime.Search(ctx, q, page)
 	wg.Wait()
 
 	found := Page{
 		Titles:  append(anime.Titles[:len(anime.Titles):len(anime.Titles)], films.Titles...),
 		HasMore: anime.HasMore || films.HasMore,
-		Partial: animeErr != nil || filmsErr != nil,
+		Partial: animeErr != nil || filmsErr != nil || films.Partial,
 	}
-	if len(found.Titles) > 0 || !found.Partial {
-		return found, nil
+	if err := cmp.Or(animeErr, filmsErr); err != nil && len(found.Titles) == 0 {
+		return Page{}, err
 	}
-	if animeErr != nil {
-		return Page{}, animeErr
-	}
-	return Page{}, filmsErr
+	return found, nil
 }
 
 func (s Set) Episodes(ctx context.Context, ref TitleRef) ([]Episode, error) {
@@ -97,6 +90,14 @@ func (s Set) TitleName(ctx context.Context, ref TitleRef) (string, error) {
 
 func (s Set) Info(ctx context.Context, ref TitleRef) (TitleInfo, error) {
 	return s.owner(ref).Info(ctx, ref)
+}
+
+// Rescue: запасні сайти є лише у фільмів.
+func (s Set) Rescue(ctx context.Context, ref TitleRef) ([]Source, error) {
+	if !s.IsFilm(ref) {
+		return nil, nil
+	}
+	return s.Films.Rescue(ctx, ref)
 }
 
 func (s Set) TitleSources(ctx context.Context, ref TitleRef) ([]Source, error) {

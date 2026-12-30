@@ -1,22 +1,16 @@
-// Фікстурний режим: сторінки сайту, збережені в testdata/. make record-fixtures
-// переписує всі, крім syntheticFilm.
 package kinovezha
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
-	"strings"
 
-	"github.com/basmanjacks/uaanime/internal/httpx"
+	"github.com/basmanjacks/uaanime/internal/provider/filmsite"
 )
 
 const (
-	searchFixtureQuery = "Один вдома"
-	searchPagedQuery   = "людина"
-	searchEmptyQuery   = "щщщщйцу"
+	searchQuery = "Один вдома"
+	pagedQuery  = "людина"
+	emptyQuery  = "щщщщйцу"
 
 	filmSlug   = "307-sam-udoma-1990ff"
 	seriesSlug = "3123-garri-potter"
@@ -24,56 +18,24 @@ const (
 	trailerSlug = "9000001-lyshe-treiler"
 )
 
-// recorded — файл фікстури → адреса, з якої вона записана.
-var recorded = []struct{ File, URL string }{
-	{"search.html", searchURL(searchFixtureQuery, 1)},
-	{"search-paged.html", searchURL(searchPagedQuery, 1)},
-	{"search-paged-2.html", searchURL(searchPagedQuery, 2)},
-	{"search-past-end.html", searchURL(searchPagedQuery, 9)},
-	{"search-empty.html", searchURL(searchEmptyQuery, 1)},
-	{"film.html", titleURL(filmSlug)},
-	{"series.html", titleURL(seriesSlug)},
+var fixtures = filmsite.Fixtures{
+	Rules: rules,
+	Recorded: []filmsite.Fixture{
+		{File: "search.html", Path: rules.SearchPath(searchQuery, 1)},
+		{File: "search-paged.html", Path: rules.SearchPath(pagedQuery, 1)},
+		{File: "search-paged-2.html", Path: rules.SearchPath(pagedQuery, 2)},
+		{File: "search-past-end.html", Path: rules.SearchPath(pagedQuery, 9)},
+		{File: "search-empty.html", Path: rules.SearchPath(emptyQuery, 1)},
+		{File: "film.html", Path: rules.PagePath(filmSlug)},
+		{File: "series.html", Path: rules.PagePath(seriesSlug)},
+	},
+	Synthetic: []filmsite.Fixture{{File: "film-synthetic-trailer.html", Path: rules.PagePath(trailerSlug)}},
+	Empty:     "search-empty.html",
 }
 
-// syntheticFilm FixtureTransport віддає, а запис фікстур не чіпає.
-var syntheticFilm = struct{ File, URL string }{"film-synthetic-trailer.html", titleURL(trailerSlug)}
+func FixtureTransport(dir string) http.RoundTripper { return fixtures.Transport(dir) }
 
-// FixtureTransport відповідає на запити до kinovezha.tv вмістом testdata-каталогу.
-// Чужі домени пропускає (httpx.ErrSkip).
-func FixtureTransport(dir string) http.RoundTripper {
-	return fixtureTransport{dir: dir}
-}
-
-type fixtureTransport struct{ dir string }
-
-func (t fixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Host != strings.TrimPrefix(baseURL, "https://") {
-		return nil, httpx.ErrSkip
-	}
-	for _, f := range append(recorded[:len(recorded):len(recorded)], syntheticFilm) {
-		if req.URL.String() == f.URL {
-			return httpx.FileResponse(filepath.Join(t.dir, f.File))
-		}
-	}
-	// Пошук аніме в офлайн-режимі шукає й фільми: незаписаний запит — «не знайдено».
-	if req.URL.Query().Get("do") == "search" {
-		return httpx.FileResponse(filepath.Join(t.dir, "search-empty.html"))
-	}
-	return nil, fmt.Errorf("фікстури не містять %s", req.URL)
-}
-
-// RecordFixtures переписує фікстури з живого сайту: вручну через
-// make record-fixtures, ніколи в CI.
+// RecordFixtures переписує фікстури з живого сайту (вручну, ніколи в CI).
 func RecordFixtures(ctx context.Context, httpClient *http.Client, dir string) error {
-	c := New(httpClient)
-	for _, f := range recorded {
-		body, err := c.get(ctx, f.URL)
-		if err != nil {
-			return fmt.Errorf("запис %s: %w", f.File, err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, f.File), body, 0o644); err != nil {
-			return err
-		}
-	}
-	return nil
+	return fixtures.Record(ctx, httpClient, dir)
 }

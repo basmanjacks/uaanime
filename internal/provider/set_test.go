@@ -5,8 +5,6 @@ import (
 	"errors"
 	"slices"
 	"testing"
-	"testing/synctest"
-	"time"
 
 	"github.com/basmanjacks/uaanime/internal/errs"
 	"github.com/basmanjacks/uaanime/internal/provider"
@@ -63,15 +61,16 @@ func failed(err error) func(context.Context, string, int) (provider.Page, error)
 
 // Усе про тайтл відповідає його сайт, а не перший-ліпший.
 func TestSetRoutesByRef(t *testing.T) {
-	set := provider.Set{Anime: newSite("anime", nil), Films: newSite("films", nil)}
+	set := provider.Set{Anime: newSite("anime", nil), Films: provider.Films{
+		&filmSite{id: "films", films: []fakeFilm{{slug: "1", name: "Шрек (2001)", year: 2001}}},
+	}}
 	for _, tc := range []struct {
 		ref  string
-		want string
 		film bool
 	}{
-		{"anime", "anime", false},
-		{"films", "films", true},
-		{"зниклий", "anime", false},
+		{"anime", false},
+		{"films", true},
+		{"зниклий", false},
 	} {
 		ref := provider.TitleRef{Provider: tc.ref, Slug: "1"}
 		ctx := t.Context()
@@ -80,9 +79,16 @@ func TestSetRoutesByRef(t *testing.T) {
 		name, _ := set.TitleName(ctx, ref)
 		info, _ := set.Info(ctx, ref)
 		all, _ := set.TitleSources(ctx, ref)
+		if len(eps) != 1 || len(src) != 1 || len(all) != 1 {
+			t.Fatalf("%s: серій %d, джерел %d і %d", tc.ref, len(eps), len(src), len(all))
+		}
 		got := []string{eps[0].Releases[0].Studio, src[0].Studio, name, info.Name, all[0].Studio}
-		if !slices.Equal(got, slices.Repeat([]string{tc.want}, len(got))) {
-			t.Errorf("%s: відповіли %v, очікував %s", tc.ref, got, tc.want)
+		want := slices.Repeat([]string{"anime"}, len(got))
+		if tc.film {
+			want = []string{"", "", "Шрек (2001)", "Шрек (2001)", ""}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: відповіли %v, очікував %v", tc.ref, got, want)
 		}
 		if provider.IsFilm(set, ref) != tc.film {
 			t.Errorf("IsFilm(%s) = %v", tc.ref, !tc.film)
@@ -98,24 +104,27 @@ func TestSetRoutesByRef(t *testing.T) {
 }
 
 func TestSetSearch(t *testing.T) {
+	film := []fakeFilm{{slug: "c", name: "Шрек (2001)", year: 2001}}
 	tests := []struct {
-		name         string
-		anime, films func(context.Context, string, int) (provider.Page, error)
-		want         []string
-		more         bool
-		partial      bool
-		err          error
+		name    string
+		anime   func(context.Context, string, int) (provider.Page, error)
+		films   *filmSite
+		want    []string
+		more    bool
+		partial bool
+		err     error
 	}{
-		{name: "аніме першим", anime: found("anime", false, "a", "b"), films: found("films", true, "c"), want: []string{"a", "b", "c"}, more: true},
-		{name: "нічого не знайдено", anime: found("anime", false), films: found("films", false)},
-		{name: "фільми впали", anime: found("anime", true, "a"), films: failed(errs.ErrProvider), want: []string{"a"}, more: true, partial: true},
-		{name: "аніме впало", anime: failed(errs.ErrOffline), films: found("films", false, "c"), want: []string{"c"}, partial: true},
-		{name: "аніме порожнє, фільми впали", anime: found("anime", false), films: failed(errs.ErrProvider), err: errs.ErrProvider},
-		{name: "впали обидва — помилка аніме", anime: failed(errs.ErrOffline), films: failed(errs.ErrProvider), err: errs.ErrOffline},
+		{name: "аніме першим", anime: found("anime", false, "a", "b"), films: &filmSite{films: film, more: true}, want: []string{"a", "b", "c"}, more: true},
+		{name: "нічого не знайдено", anime: found("anime", false), films: &filmSite{}},
+		{name: "фільми впали", anime: found("anime", true, "a"), films: &filmSite{down: errs.ErrProvider}, want: []string{"a"}, more: true, partial: true},
+		{name: "аніме впало", anime: failed(errs.ErrOffline), films: &filmSite{films: film}, want: []string{"c"}, partial: true},
+		{name: "аніме порожнє, фільми впали", anime: found("anime", false), films: &filmSite{down: errs.ErrProvider}, err: errs.ErrProvider},
+		{name: "впали обидва — помилка аніме", anime: failed(errs.ErrOffline), films: &filmSite{down: errs.ErrProvider}, err: errs.ErrOffline},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			set := provider.Set{Anime: newSite("anime", tc.anime), Films: newSite("films", tc.films)}
+			tc.films.id = "films"
+			set := provider.Set{Anime: newSite("anime", tc.anime), Films: provider.Films{tc.films}}
 			page, err := set.Search(t.Context(), "q", 1)
 			if !errors.Is(err, tc.err) {
 				t.Fatalf("err = %v, очікував %v", err, tc.err)
@@ -129,25 +138,4 @@ func TestSetSearch(t *testing.T) {
 			}
 		})
 	}
-}
-
-// Завислий сайт фільмів затримує пошук аніме на секунди, а не до дедлайну команди.
-func TestSetSearchDoesNotWaitForSlowFilms(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		set := provider.Set{
-			Anime: newSite("anime", found("anime", false, "a")),
-			Films: newSite("films", func(ctx context.Context, _ string, _ int) (provider.Page, error) {
-				<-ctx.Done()
-				return provider.Page{}, ctx.Err()
-			}),
-		}
-		start := time.Now()
-		page, err := set.Search(t.Context(), "q", 1)
-		if err != nil || len(page.Titles) != 1 || !page.Partial {
-			t.Fatalf("Search = %+v, %v", page, err)
-		}
-		if waited := time.Since(start); waited > 5*time.Second {
-			t.Fatalf("пошук чекав %v", waited)
-		}
-	})
 }

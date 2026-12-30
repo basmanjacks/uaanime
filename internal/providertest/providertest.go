@@ -13,9 +13,8 @@ import (
 )
 
 // Cases — канонічні входи провайдера, вже підключеного до фікстур.
-// PagedQuery, Catalogs, MultiStudio й Ongoing необов'язкові: порожнє значення
-// вимикає відповідні підтести, тому провайдер без таких фікстур усе одно
-// проходить контракт.
+// PagedQuery і Catalogs необов'язкові: порожнє значення вимикає відповідні
+// підтести, тому провайдер без таких фікстур усе одно проходить контракт.
 type Cases struct {
 	SearchQuery   string
 	PagedQuery    string                 // запит із щонайменше двома сторінками результатів
@@ -23,10 +22,7 @@ type Cases struct {
 	MultiStudio   provider.TitleRef      // сторінка з >1 студією
 	SingleRelease provider.TitleRef      // одна студія
 	Ongoing       provider.TitleRef      // онгоїнг з частковими релізами
-	Episode       int                    // серія, що існує в усіх названих тайтлах
-	// NoStudios — сайт не каже, хто озвучував: кожне джерело має порожню студію
-	// і KindMulti. Вигадана студія чи тип тут — така сама помилка, як і втрачені.
-	NoStudios bool
+	Episode       int                    // серія, що існує в усіх трьох тайтлах
 }
 
 const (
@@ -55,7 +51,7 @@ func Run(t *testing.T, p provider.Provider, c Cases) {
 		if len(page.Titles) == 0 {
 			t.Fatal("Search: порожній результат на канонічний запит")
 		}
-		mustRefs(t, p, "Search", page.Titles)
+		mustRefs(t, p.ID(), "Search", page.Titles)
 	})
 
 	// Метадані картки — те, чим сторінка пошуку відрізняється від голого списку
@@ -100,7 +96,7 @@ func Run(t *testing.T, p provider.Provider, c Cases) {
 		if !first.HasMore {
 			t.Error("Search(page 1): HasMore=false на повній сторінці")
 		}
-		mustRefs(t, p, "Search(page 1)", first.Titles)
+		mustRefs(t, p.ID(), "Search(page 1)", first.Titles)
 
 		second, err := p.Search(ctx, c.PagedQuery, 2)
 		if err != nil {
@@ -109,7 +105,7 @@ func Run(t *testing.T, p provider.Provider, c Cases) {
 		if len(second.Titles) == 0 {
 			t.Fatal("Search(page 2): порожньо")
 		}
-		mustRefs(t, p, "Search(page 2)", second.Titles)
+		mustRefs(t, p.ID(), "Search(page 2)", second.Titles)
 
 		// Сторінки не перетинаються — інакше пагінація насправді не працює
 		// і користувач гортає той самий список.
@@ -143,16 +139,13 @@ func Run(t *testing.T, p provider.Provider, c Cases) {
 				if len(cards) > catalogMax {
 					t.Errorf("Catalog(%s): %d карток, ліміт %d", kind, len(cards), catalogMax)
 				}
-				mustRefs(t, p, "Catalog("+string(kind)+")", cards)
+				mustRefs(t, p.ID(), "Catalog("+string(kind)+")", cards)
 			})
 		}
 	})
 
 	t.Run("multi-studio", func(t *testing.T) {
-		if c.MultiStudio == (provider.TitleRef{}) {
-			t.Skip("немає тайтлу з кількома студіями")
-		}
-		sources := mustSources(t, p, c.MultiStudio, c)
+		sources := mustSources(t, p, c.MultiStudio, c.Episode)
 		studios := map[string]bool{}
 		for _, s := range sources {
 			studios[s.Studio] = true
@@ -163,56 +156,46 @@ func Run(t *testing.T, p provider.Provider, c Cases) {
 	})
 
 	t.Run("single-release", func(t *testing.T) {
-		mustSources(t, p, c.SingleRelease, c)
-		mustEpisodes(t, p, c.SingleRelease)
+		mustSources(t, p, c.SingleRelease, c.Episode)
 	})
 
 	t.Run("ongoing", func(t *testing.T) {
-		if c.Ongoing == (provider.TitleRef{}) {
-			t.Skip("немає онгоїнгу")
+		eps, err := p.Episodes(ctx, c.Ongoing)
+		if err != nil {
+			t.Fatalf("Episodes(ongoing): %v", err)
 		}
-		mustEpisodes(t, p, c.Ongoing)
+		if len(eps) == 0 {
+			t.Fatal("Episodes(ongoing): порожньо")
+		}
+		seen := map[int]bool{}
+		for _, e := range eps {
+			if e.Number < 1 {
+				t.Errorf("Episodes: недодатний номер %d", e.Number)
+			}
+			if seen[e.Number] {
+				t.Errorf("Episodes: дубль номера %d", e.Number)
+			}
+			seen[e.Number] = true
+			if len(e.Releases) == 0 {
+				t.Errorf("Episodes: серія %d без релізів", e.Number)
+			}
+			for _, r := range e.Releases {
+				mustNoControls(t, "Release.Studio", r.Studio)
+			}
+		}
 	})
-}
-
-// mustEpisodes перевіряє спільні інваріанти будь-якого списку серій.
-func mustEpisodes(t *testing.T, p provider.Provider, ref provider.TitleRef) {
-	t.Helper()
-	eps, err := p.Episodes(context.Background(), ref)
-	if err != nil {
-		t.Fatalf("Episodes(%s): %v", ref.Slug, err)
-	}
-	if len(eps) == 0 {
-		t.Fatalf("Episodes(%s): порожньо", ref.Slug)
-	}
-	seen := map[int]bool{}
-	for _, e := range eps {
-		if e.Number < 1 {
-			t.Errorf("Episodes: недодатний номер %d", e.Number)
-		}
-		if seen[e.Number] {
-			t.Errorf("Episodes: дубль номера %d", e.Number)
-		}
-		seen[e.Number] = true
-		if len(e.Releases) == 0 {
-			t.Errorf("Episodes: серія %d без релізів", e.Number)
-		}
-		for _, r := range e.Releases {
-			mustNoControls(t, "Release.Studio", r.Studio)
-		}
-	}
 }
 
 // mustRefs перевіряє інваріанти ідентичності будь-якого списку карток:
 // без них тайтл неможливо ні відкрити, ні зберегти.
-func mustRefs(t *testing.T, p provider.Provider, where string, cards []provider.TitleCard) {
+func mustRefs(t *testing.T, id, where string, cards []provider.TitleCard) {
 	t.Helper()
 	for _, card := range cards {
 		if card.Slug == "" || card.Name == "" || card.URL == "" {
 			t.Errorf("%s: неповний TitleRef: %+v", where, card.TitleRef)
 		}
-		if card.Provider != p.ID() {
-			t.Errorf("%s: Provider=%q, очікував %q", where, card.Provider, p.ID())
+		if card.Provider != id {
+			t.Errorf("%s: Provider=%q, очікував %q", where, card.Provider, id)
 		}
 		// Слаг — ідентичність тайтлу: він потрапляє в library.json, в імена
 		// файлів кешу і в CLI-аргумент, тому мусить бути в канонічній формі.
@@ -247,9 +230,8 @@ func mustNoControls(t *testing.T, where, s string) {
 }
 
 // mustSources перевіряє спільні інваріанти будь-якого списку джерел.
-func mustSources(t *testing.T, p provider.Provider, ref provider.TitleRef, c Cases) []provider.Source {
+func mustSources(t *testing.T, p provider.Provider, ref provider.TitleRef, ep int) []provider.Source {
 	t.Helper()
-	ep := c.Episode
 	sources, err := p.Sources(context.Background(), ref, ep)
 	if err != nil {
 		t.Fatalf("Sources(%s, %d): %v", ref.Slug, ep, err)
@@ -261,11 +243,8 @@ func mustSources(t *testing.T, p provider.Provider, ref provider.TitleRef, c Cas
 		if s.Embed == "" {
 			t.Errorf("Source без Embed: %+v", s)
 		}
-		if c.NoStudios != (s.Studio == "") {
-			t.Errorf("Source.Studio = %q, а NoStudios = %v: %+v", s.Studio, c.NoStudios, s)
-		}
-		if c.NoStudios && s.Kind != provider.KindMulti {
-			t.Errorf("сайт не називає озвучення, а Kind = %q: %+v", s.Kind, s)
+		if s.Studio == "" {
+			t.Errorf("Source без Studio: %+v", s)
 		}
 		if !validKinds[s.Kind] {
 			t.Errorf("Source з невідомим Kind %q: %+v", s.Kind, s)

@@ -32,7 +32,7 @@ const (
   uaanime export > backup.json
   uaanime import backup.json
   uaanime version [--json]             # або --version
-  <title-id> фільму — kinovezha:<слаг>; номер серії для нього можна не писати
+  <title-id> фільму — перша колонка search --films; номер серії для нього можна не писати
   --films                              # папка фільмів замість папки аніме
   --kind dub|voiceover|sub|voiced      # voiced — будь-яке озвучення, без субтитрів
   --layout default|plex|auto           # plex — <Назва>/Season NN/<Назва> - S01E05 - …
@@ -127,8 +127,8 @@ const (
 	TuiStatePlannedWith = "у планах · %s"
 	TuiResolving        = "Шукаю потік…"
 	TuiSearching        = "Шукаю…"
-	// TuiSearchPartial — аніме або фільми не відповіли: решту все одно показуємо.
-	TuiSearchPartial   = "Одне з джерел не відповіло — список може бути неповним"
+	// TuiSearchPartial — котрийсь із сайтів не відповів: решту все одно показуємо.
+	TuiSearchPartial   = "Один із сайтів не відповів — список може бути неповним"
 	TuiBookmarkAdded   = "додано в закладки"
 	TuiBookmarkRemoved = "прибрано із закладок"
 	TuiEpMarked        = "%s — переглянуто"
