@@ -115,9 +115,11 @@ Check the v2 upgrade guide before writing UI code.
   (torrents, files saved from Telegram) is never moved, renamed or deleted. What we remove goes
   to the trash first; final deletion is only of trash contents, by its index, never by pattern.
 - Don't turn this into a tracker sync client (AniList/MAL) or a torrent/Telegram manager.
-- Films come from one approved site (kinovezha, owner's decision 2026-12-30) through `provider.Set`:
-  a film is a title with a single episode. Ask `IsFilm(ref)`, never compare provider IDs. Series,
-  a film catalogue, following films and merging titles between sites are out of scope.
-  Any further provider is research only (`docs/providers.md`) until the owner approves it.
+- Films come from four approved sites (kinovezha, eneyida, kinotron, uaserial; owner's decision 2026-12-30,
+  `docs/providers.md` §14) through `provider.Films`: the same film is one search row, and its video falls back
+  to the other sites. A film is a title with a single episode. Ask `IsFilm(ref)`, never compare provider IDs.
+  A site package holds only its markup (`filmsite.Rules`). Films match by year **and** name — never loosen
+  this: playing the wrong film is worse than a duplicate row. Series, a film catalogue and following films
+  are out of scope. Any further provider is research only (`docs/providers.md`) until the owner approves it.
 - Don't add settings. The cap is 8 (`docs/build-brief.md`), 7 are taken; a ninth means removing one.
 - Don't write architecture documents instead of code.

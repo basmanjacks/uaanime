@@ -26,7 +26,8 @@ UAANIME_FIXTURES=1 ./bin/uaanime search "фрірен" --json     # fixtures sti
 ./bin/uaanime play <title-id> 1 --dry-run                  # final player command (VLC by default, or mpv)
 ```
 
-For films add `--films` to `search` and use a `kinovezha:<slug>` title id; everything else is the same.
+For films add `--films` to `search` and use the `<site>:<slug>` title id it prints; everything else is the same.
+A dead film site is masked by the others: `doctor` shows which one is down, `resolve` lists every host found.
 
 This tells you the layer:
 
@@ -44,7 +45,7 @@ Do not skip ahead. A missing `Referer` looks exactly like a dead site if you gue
 
 ```bash
 make record-fixtures                      # all steps, from the live sites
-go run ./tools/record -only <step>        # one step: anitube, kinovezha, ashdi, tortuga, moonanime, moonanime-net
+go run ./tools/record -only <step>        # one step: anitube, kinovezha, eneyida, kinotron, uaserial, ashdi, hdvbua, tortuga, moonanime, moonanime-net
 go run ./tools/record -title <fixture>    # one canonical AniTube title, e.g. title-studio-error
 make record-fixtures-new                  # only the new AniTube fixtures
 ```
@@ -109,10 +110,10 @@ Then open an issue rather than silently degrading.
 
 ## Adding a new site
 
-AniTube (anime) and kinovezha (films, `docs/providers.md` §14) are the only approved sites. Any other is
+AniTube (anime) and kinovezha, eneyida, kinotron, uaserial (films, `docs/providers.md` §14) are the only approved sites. Any other is
 research only until the owner approves it; until then, record findings there and write no provider code.
 
-Once approved: implement the `Provider` interface, add fixtures for the four canonical pages (search, multi-studio
+Once approved, a film site is a `filmsite.Rules` value plus a line in `filmSites` (`cmd/uaanime/main.go`). An anime site: implement the `Provider` interface, add fixtures for the four canonical pages (search, multi-studio
 title, single-release title, ongoing title), register it, done. If you find yourself changing anything
 outside `internal/provider/` to support it, stop — that is the abstraction leaking, and it is a design
 bug worth fixing before the new provider ships.
